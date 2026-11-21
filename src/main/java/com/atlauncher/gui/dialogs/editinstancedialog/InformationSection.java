@@ -317,10 +317,7 @@ public class InformationSection extends SectionPanel {
                     .show();
 
                 if (ret == 0) {
-                    editDialog.tabbedPane.setSelectedIndex(1);
-
-                    ModsSection modsSection = (ModsSection) editDialog.tabbedPane.getComponentAt(1);
-                    modsSection.reinstallAllMods();
+                    editDialog.reinstallAllMods();
                 }
             }
         });
@@ -386,19 +383,19 @@ public class InformationSection extends SectionPanel {
 
         SideBarButton manageModsButton = new SideBarButton(GetText.tr("Manage Mods"));
         manageModsButton.addActionListener(e -> {
-            editDialog.tabbedPane.setSelectedIndex(1);
+            editDialog.selectModsSection();
         });
         sideBar.add(manageModsButton);
 
         SideBarButton manageResourcePacksButton = new SideBarButton(GetText.tr("Manage Resource Packs"));
         manageResourcePacksButton.addActionListener(e -> {
-            editDialog.tabbedPane.setSelectedIndex(2);
+            editDialog.selectSection(ResourcePacksSection.class);
         });
         sideBar.add(manageResourcePacksButton);
 
         SideBarButton manageShaderPacksButton = new SideBarButton(GetText.tr("Manage Shader Packs"));
         manageShaderPacksButton.addActionListener(e -> {
-            editDialog.tabbedPane.setSelectedIndex(3);
+            editDialog.selectSection(ShaderPacksSection.class);
         });
         sideBar.add(manageShaderPacksButton);
         sideBar.addSeparator();

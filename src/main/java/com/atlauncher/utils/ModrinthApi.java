@@ -122,6 +122,26 @@ public class ModrinthApi {
         return searchModrinth(gameVersions, query, page, sort, categories, ModrinthProjectType.SHADER);
     }
 
+    public static ModrinthSearchResult searchDataPacks(List<String> gameVersions, String query, int page,
+        String sort, String category) {
+        List<List<String>> categories = new ArrayList<>();
+
+        categories.add(Collections.singletonList("datapack"));
+
+        if (category != null) {
+            categories.add(Collections.singletonList(category));
+        }
+
+        ModrinthSearchResult searchResult = searchModrinth(gameVersions, query, page, sort, categories,
+            ModrinthProjectType.DATAPACK);
+
+        if (searchResult == null || searchResult.hits.isEmpty()) {
+            return searchModrinth(gameVersions, query, page, sort, categories, ModrinthProjectType.MOD);
+        }
+
+        return searchResult;
+    }
+
     public static ModrinthSearchResult searchModsForForge(List<String> gameVersions, String query, int page,
         String sort, String category) {
         List<List<String>> categories = category == null ? Collections.singletonList(Collections.singletonList("forge"))
@@ -183,6 +203,16 @@ public class ModrinthApi {
         List<List<String>> categories = category == null
             ? Collections.singletonList(Collections.singletonList("fabric"))
             : Arrays.asList(Collections.singletonList(category), Collections.singletonList("fabric"));
+
+        return searchModrinth(gameVersions, query, page, sort, categories,
+            ModrinthProjectType.MOD);
+    }
+
+    public static ModrinthSearchResult searchModsForLegacyFabric(List<String> gameVersions, String query, int page,
+        String sort, String category) {
+        List<List<String>> categories = category == null
+            ? Collections.singletonList(Collections.singletonList("legacy-fabric"))
+            : Arrays.asList(Collections.singletonList(category), Collections.singletonList("legacy-fabric"));
 
         return searchModrinth(gameVersions, query, page, sort, categories,
             ModrinthProjectType.MOD);
@@ -347,6 +377,17 @@ public class ModrinthApi {
             .sorted(Comparator.comparing(c -> c.name)).collect(Collectors.toList());
     }
 
+    public static List<ModrinthCategory> getCategoriesForDataPacks() {
+        List<ModrinthCategory> categories = getCategories();
+
+        return categories.stream()
+            .filter(c -> c.projectType == ModrinthProjectType.MOD || c.projectType == ModrinthProjectType.DATAPACK)
+            .collect(Collectors.toMap(c -> c.name, c -> c, (existing, replacement) -> existing))
+            .values().stream()
+            .sorted(Comparator.comparing(c -> c.name))
+            .collect(Collectors.toList());
+    }
+
     public static ModrinthVersion getVersionFromSha1Hash(String hash) {
         return getVersionFromHash(hash, "sha1");
     }
@@ -394,53 +435,6 @@ public class ModrinthApi {
         }
 
         return versions;
-    }
-
-    public static Map<String, ModrinthVersion> getLatestVersionFromSha1Hashes(String[] hashes,
-        String minecraftVersion, LoaderVersion loaderVersion) {
-        return getLatestVersionFromHashes(hashes, "sha1", minecraftVersion, loaderVersion);
-    }
-
-    public static Map<String, ModrinthVersion> getLatestVersionFromSha512Hashes(String[] hashes,
-        String minecraftVersion, LoaderVersion loaderVersion) {
-        return getLatestVersionFromHashes(hashes, "sha512", minecraftVersion, loaderVersion);
-    }
-
-    private static Map<String, ModrinthVersion> getLatestVersionFromHashes(String[] hashes, String algorithm,
-        String minecraftVersion, LoaderVersion loaderVersion) {
-        if (hashes.length == 0) {
-            return new HashMap<>();
-        }
-
-        try {
-            Map<String, Object> body = new HashMap<>();
-            body.put("hashes", hashes);
-            body.put("algorithm", algorithm);
-            body.put("game_versions", Arrays.asList(minecraftVersion));
-
-            List<String> loaders = new ArrayList<>();
-            if (loaderVersion.isForge()) {
-                loaders.add("forge");
-            } else if (loaderVersion.isFabric() || loaderVersion.isLegacyFabric()) {
-                loaders.add("fabric");
-            } else if (loaderVersion.isQuilt()) {
-                loaders.add("fabric");
-                loaders.add("quilt");
-            }
-            body.put("loaders", loaders);
-
-            java.lang.reflect.Type type = new TypeToken<Map<String, ModrinthVersion>>() {
-            }.getType();
-
-            return NetworkClient.postWithThrow(
-                String.format("%s/version_files/update", Constants.MODRINTH_API_URL),
-                getHeaders(),
-                RequestBody.create(Gsons.DEFAULT_SLIM.toJson(body),
-                    MediaType.get("application/json; charset=utf-8")),
-                type);
-        } catch (Exception e) {
-            return new HashMap<>();
-        }
     }
 
     public static List<ModrinthProject> getProjects(String[] projectIds) {

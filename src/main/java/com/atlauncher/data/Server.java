@@ -74,6 +74,7 @@ import com.atlauncher.data.minecraft.JavaRuntimes;
 import com.atlauncher.data.minecraft.JavaVersion;
 import com.atlauncher.data.minecraft.loaders.LoaderVersion;
 import com.atlauncher.data.modrinth.ModrinthFile;
+import com.atlauncher.data.modrinth.ModrinthDownloadMetadata;
 import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthProjectType;
 import com.atlauncher.data.modrinth.ModrinthVersion;
@@ -275,6 +276,51 @@ public class Server implements ModManagement {
                         arguments.add("--working-directory");
                         arguments.add(getRoot().toAbsolutePath().toString());
                         arguments.add(format);
+                    } else if (Utils.executableInPath("konsole")) {
+                        arguments.add("konsole");
+                        arguments.add("--workdir");
+                        arguments.add(getRoot().toAbsolutePath().toString());
+                        arguments.add("-e");
+                        arguments.addAll(Arrays.asList(format
+                            .split(" ")));
+                    } else if (Utils.executableInPath("ptyxis")) {
+                        arguments.add("ptyxis");
+                        arguments.add("--working-directory");
+                        arguments.add(getRoot().toAbsolutePath().toString());
+                        arguments.add("--");
+                        arguments.addAll(Arrays.asList(format
+                            .split(" ")));
+                    } else if (Utils.executableInPath("gnome-terminal")) {
+                        arguments.add("gnome-terminal");
+                        arguments.add("--");
+                        arguments.addAll(Arrays.asList(format
+                            .split(" ")));
+                    } else if (Utils.executableInPath("kgx")) {
+                        arguments.add("kgx");
+                        arguments.add("--working-directory");
+                        arguments.add(getRoot().toAbsolutePath().toString());
+                        arguments.add("-e");
+                        arguments.add(format);
+                    } else if (Utils.executableInPath("xfce4-terminal")) {
+                        arguments.add("xfce4-terminal");
+                        arguments.add("--working-directory");
+                        arguments.add(getRoot().toAbsolutePath().toString());
+                        arguments.add("-x");
+                        arguments.addAll(Arrays.asList(format
+                            .split(" ")));
+                    } else if (Utils.executableInPath("mate-terminal")) {
+                        arguments.add("mate-terminal");
+                        arguments.add("--working-directory");
+                        arguments.add(getRoot().toAbsolutePath().toString());
+                        arguments.add("-x");
+                        arguments.addAll(Arrays.asList(format
+                            .split(" ")));
+                    } else if (Utils.executableInPath("qterminal")) {
+                        arguments.add("qterminal");
+                        arguments.add("--workdir");
+                        arguments.add(getRoot().toAbsolutePath().toString());
+                        arguments.add("-e");
+                        arguments.add(format);
                     } else if (Utils.executableInPath("kitty")) {
                         arguments.add("kitty");
                         arguments.addAll(Arrays.asList(format
@@ -284,9 +330,14 @@ public class Server implements ModManagement {
                         arguments.add("-e");
                         arguments.addAll(Arrays.asList(format
                             .split(" ")));
-                    } else if (Utils.executableInPath("gnome-terminal")) {
-                        arguments.add("gnome-terminal");
-                        arguments.add("--");
+                    } else if (Utils.executableInPath("xdg-terminal-exec")) {
+                        // freedesktop.org terminal execution dispatcher (fallback to launch any unlisted user-configured default terminal)
+                        arguments.add("xdg-terminal-exec");
+                        arguments.addAll(Arrays.asList(format
+                            .split(" ")));
+                    } else if (Utils.executableInPath("xterm")) {
+                        arguments.add("xterm");
+                        arguments.add("-e");
                         arguments.addAll(Arrays.asList(format
                             .split(" ")));
                     } else {
@@ -1004,7 +1055,8 @@ public class Server implements ModManagement {
             .collect(Collectors.toList());
 
         DisableableMod dm = new DisableableMod(mod.name, file.displayName, true, file.fileName,
-            mod.getRootCategoryId() == Constants.CURSEFORGE_PLUGINS_SECTION_ID ? Type.plugins : Type.mods,
+            mod.getRootCategoryId() == Constants.CURSEFORGE_DATA_PACKS_SECTION_ID ? Type.datapack
+                : mod.getRootCategoryId() == Constants.CURSEFORGE_PLUGINS_SECTION_ID ? Type.plugins : Type.mods,
             null, mod.summary, false, true, true, false, mod, file);
 
         // check for mod on Modrinth
@@ -1032,18 +1084,37 @@ public class Server implements ModManagement {
 
     @Override
     public void addFileFromModrinth(ModrinthProject project, ModrinthVersion version, ModrinthFile file,
+        Type installType, ModrinthDownloadMetadata.Reason downloadReason, String dependentVersionId,
         ProgressDialog<Void> dialog) {
         ModrinthFile fileToDownload = Optional.ofNullable(file).orElse(version.getPrimaryFile());
-        boolean isMod = project.projectType == ModrinthProjectType.MOD && !version.loaders.contains("purpur")
-            && !version.loaders.contains("paper")
-            && !version.loaders.contains("spigot") && !version.loaders.contains("bukkit");
+        Type modType = getTypeFromModrinthMod(project, version, installType);
 
         Path downloadLocation = FileSystem.DOWNLOADS.resolve(fileToDownload.filename);
-        Path finalLocation = isMod
-            ? this.getRoot().resolve("mods").resolve(fileToDownload.filename)
-            : this.getRoot().resolve("plugins").resolve(fileToDownload.filename);
+        Path finalLocation;
+        switch (modType) {
+            case datapack:
+                finalLocation = this.getRoot().resolve("datapacks").resolve(fileToDownload.filename);
+                break;
+            case plugins:
+                finalLocation = this.getRoot().resolve("plugins").resolve(fileToDownload.filename);
+                break;
+            default:
+                finalLocation = this.getRoot().resolve("mods").resolve(fileToDownload.filename);
+                break;
+        }
+        // find mods with the same Modrinth id
+        List<DisableableMod> sameMods = this.mods.stream().filter(
+                installedMod -> installedMod.isFromModrinth()
+                    && installedMod.modrinthProject.id.equalsIgnoreCase(project.id))
+            .collect(Collectors.toList());
+
+        ModrinthDownloadMetadata.Reason effectiveReason =
+            sameMods.isEmpty() ? downloadReason : ModrinthDownloadMetadata.Reason.UPDATE;
+
         com.atlauncher.network.Download download = com.atlauncher.network.Download.build().setUrl(fileToDownload.url)
             .downloadTo(downloadLocation).copyTo(finalLocation)
+            .withModrinthDownloadMetadata(ModrinthDownloadMetadata.from(effectiveReason, this.getMinecraftVersion(),
+                this.getLoaderVersion(), dependentVersionId))
             .withHttpClient(Network.createProgressClient(dialog));
 
         if (fileToDownload.hashes != null && fileToDownload.hashes.containsKey("sha512")) {
@@ -1060,12 +1131,6 @@ public class Server implements ModManagement {
         if (Files.exists(finalLocation)) {
             FileUtils.delete(finalLocation);
         }
-
-        // find mods with the same Modrinth id
-        List<DisableableMod> sameMods = this.mods.stream().filter(
-                installedMod -> installedMod.isFromModrinth()
-                    && installedMod.modrinthProject.id.equalsIgnoreCase(project.id))
-            .collect(Collectors.toList());
 
         // delete mod files that are the same mod id
         sameMods.forEach(disableableMod -> Utils.delete(disableableMod.getFile(this)));
@@ -1091,7 +1156,7 @@ public class Server implements ModManagement {
             .collect(Collectors.toList());
 
         DisableableMod dm = new DisableableMod(project.title, version.name, true, fileToDownload.filename,
-            isMod ? Type.mods : Type.plugins,
+            modType,
             null, project.description, false, true, true, false, project, version);
 
         // check for mod on CurseForge
@@ -1124,6 +1189,25 @@ public class Server implements ModManagement {
         App.TOASTER.pop(GetText.tr("{0} Installed", project.title));
     }
 
+    private static Type getTypeFromModrinthMod(ModrinthProject project, ModrinthVersion version, Type installType) {
+        if (installType == Type.datapack) {
+            return Type.datapack;
+        }
+
+        if (project.projectType == ModrinthProjectType.DATAPACK
+            || (version != null && version.loaders != null && version.loaders.contains("datapack"))) {
+            return Type.datapack;
+        }
+
+        boolean isPlugin = project.projectType == ModrinthProjectType.PLUGIN
+            || version.loaders.contains("purpur")
+            || version.loaders.contains("paper")
+            || version.loaders.contains("spigot")
+            || version.loaders.contains("bukkit");
+
+        return isPlugin ? Type.plugins : Type.mods;
+    }
+
     @Override
     public void scanMissingMods(Window parent) {
         PerformanceManager.start("Server::scanMissingMods - CheckForAddedMods");
@@ -1131,14 +1215,20 @@ public class Server implements ModManagement {
         // files to scan
         List<Path> files = new ArrayList<>();
 
-        // find the mods/plugins that have been added by the user manually
-        for (Path path : Arrays.asList(ROOT.resolve("mods"), ROOT.resolve("plugins"))) {
+        // find the mods/plugins/datapacks that have been added by the user manually
+        for (Path path : Arrays.asList(ROOT.resolve("mods"), ROOT.resolve("plugins"), ROOT.resolve("datapacks"))) {
             if (!Files.exists(path)) {
                 continue;
             }
 
-            com.atlauncher.data.Type fileType = path.equals(ROOT.resolve("plugins")) ? com.atlauncher.data.Type.plugins
-                : com.atlauncher.data.Type.mods;
+            com.atlauncher.data.Type fileType;
+            if (path.equals(ROOT.resolve("plugins"))) {
+                fileType = com.atlauncher.data.Type.plugins;
+            } else if (path.equals(ROOT.resolve("datapacks"))) {
+                fileType = com.atlauncher.data.Type.datapack;
+            } else {
+                fileType = com.atlauncher.data.Type.mods;
+            }
 
             try (Stream<Path> stream = Files.list(path)) {
                 files.addAll(stream
@@ -1159,9 +1249,14 @@ public class Server implements ModManagement {
             progressDialog.addThread(new Thread(() -> {
                 List<DisableableMod> allMods = files.parallelStream()
                     .map(file -> {
-                        com.atlauncher.data.Type fileType = file.getParent().equals(ROOT.resolve("plugins"))
-                            ? com.atlauncher.data.Type.plugins
-                            : com.atlauncher.data.Type.mods;
+                        com.atlauncher.data.Type fileType;
+                        if (file.getParent().equals(ROOT.resolve("plugins"))) {
+                            fileType = com.atlauncher.data.Type.plugins;
+                        } else if (file.getParent().equals(ROOT.resolve("datapacks"))) {
+                            fileType = com.atlauncher.data.Type.datapack;
+                        } else {
+                            fileType = com.atlauncher.data.Type.mods;
+                        }
 
                         return DisableableMod.generateMod(file.toFile(), fileType,
                             !file.getParent().equals(ROOT.resolve("disabledmods")));
@@ -1394,9 +1489,12 @@ public class Server implements ModManagement {
         String modFileNameInSystem = mod.disabled ? fileToDownload.filename + ".disabled" : fileToDownload.filename;
 
         Path downloadLocation = FileSystem.DOWNLOADS.resolve(fileToDownload.filename);
-        Path finalLocation = mod.getActualFile(this).toPath().resolveSibling(modFileNameInSystem);
+        Path oldLocation = mod.getActualFile(this).toPath();
+        Path finalLocation = mod.getFile((ModManagement) this).toPath().resolveSibling(modFileNameInSystem);
         com.atlauncher.network.Download download = com.atlauncher.network.Download.build().setUrl(fileToDownload.url)
-            .downloadTo(downloadLocation).copyTo(finalLocation).withHttpClient(progressClient);
+            .downloadTo(downloadLocation).withHttpClient(progressClient)
+            .withModrinthDownloadMetadata(ModrinthDownloadMetadata.from(ModrinthDownloadMetadata.Reason.UPDATE,
+                getMinecraftVersion(), getLoaderVersion()));
 
         if (fileToDownload.hashes != null && fileToDownload.hashes.containsKey("sha512")) {
             download = download.hash(fileToDownload.hashes.get("sha512"));
@@ -1408,23 +1506,15 @@ public class Server implements ModManagement {
             download = download.size(fileToDownload.size);
         }
 
-        if (download.needToDownload()) {
-            try {
-                download.downloadFile();
-            } catch (IOException e) {
-                LogManager.logStackTrace("Failed to download " + fileToDownload.filename, e);
-                return null;
-            }
-        } else {
-            download.copy();
+        if (!DisableableMod.installReplacement(download, downloadLocation, oldLocation, finalLocation)) {
+            return null;
         }
 
-        // delete old mod
-        FileUtils.delete(mod.getActualFile(this).toPath());
-
         // create the new mod
-        DisableableMod newMod = new DisableableMod(project.title, version.name, true, modFileNameInSystem, mod.type,
-            null, project.description, false, true, true, false, project, version);
+        DisableableMod newMod = new DisableableMod(project.title, version.name, true, fileToDownload.filename, mod.type,
+            null, project.description, mod.disabled, mod.userAdded, true, false, project, version);
+        newMod.path = mod.path;
+        newMod.userChanged = true;
 
         // scan the internal mod metadata
         newMod.scanInternalModMetadata(finalLocation);
@@ -1438,7 +1528,8 @@ public class Server implements ModManagement {
         String modFileNameInSystem = mod.disabled ? version.fileName + ".disabled" : version.fileName;
 
         Path downloadLocation = FileSystem.DOWNLOADS.resolve(version.fileName);
-        Path finalLocation = mod.getActualFile(this).toPath().resolveSibling(modFileNameInSystem);
+        Path oldLocation = mod.getActualFile(this).toPath();
+        Path finalLocation = mod.getFile((ModManagement) this).toPath().resolveSibling(modFileNameInSystem);
 
         Optional<CurseForgeFileHash> md5Hash = version.hashes.stream().filter(h -> h.isMd5())
             .findFirst();
@@ -1454,34 +1545,20 @@ public class Server implements ModManagement {
             .downloadTo(downloadLocation).size(version.fileLength)
             .withHttpClient(progressClient);
 
-        download = download.copyTo(finalLocation);
-        if (Files.exists(finalLocation)) {
-            FileUtils.delete(finalLocation);
-        }
-
         if (md5Hash.isPresent()) {
             download = download.hash(md5Hash.get().value);
         } else if (sha1Hash.isPresent()) {
             download = download.hash(sha1Hash.get().value);
         }
 
-        if (download.needToDownload()) {
-            try {
-                download.downloadFile();
-            } catch (IOException e) {
-                LogManager.logStackTrace(e);
-                return null;
-            }
-        } else {
-            download.copy();
+        if (!DisableableMod.installReplacement(download, downloadLocation, oldLocation, finalLocation)) {
+            return null;
         }
 
-        // delete old mod
-        FileUtils.delete(mod.getActualFile(this).toPath());
-
         // create the new mod
-        DisableableMod newMod = new DisableableMod(project.name, version.displayName, true, modFileNameInSystem,
-            mod.type, null, project.summary, false, mod.userAdded, true, false, project, version);
+        DisableableMod newMod = new DisableableMod(project.name, version.displayName, true, version.fileName,
+            mod.type, null, project.summary, mod.disabled, mod.userAdded, true, false, project, version);
+        newMod.path = mod.path;
         newMod.userChanged = true;
 
         // scan the internal mod metadata
@@ -1499,14 +1576,9 @@ public class Server implements ModManagement {
                 continue;
             }
 
-            Type fileType = getTypeOfFileFromPath(path);
-
             try (Stream<Path> stream = Files.list(path)) {
                 files.addAll(stream
-                    .filter(file -> !Files.isDirectory(file) && Utils.isAcceptedModFile(file)).filter(
-                        file -> mods.stream()
-                            .noneMatch(mod -> mod.type == fileType
-                                && mod.file.equals(file.getFileName().toString())))
+                    .filter(file -> !Files.isDirectory(file) && Utils.isAcceptedModFile(file))
                     .collect(Collectors.toList()));
             } catch (IOException e) {
                 LogManager.logStackTrace("Error getting mod paths", e);
@@ -1516,24 +1588,4 @@ public class Server implements ModManagement {
         return files;
     }
 
-    @NotNull
-    private Type getTypeOfFileFromPath(Path path) {
-        if (path.equals(ROOT.resolve("resourcepacks"))) {
-            return Type.resourcepack;
-        }
-
-        if (path.equals(ROOT.resolve("shaderpacks"))) {
-            return Type.shaderpack;
-        }
-
-        if (path.equals(ROOT.resolve("jarmods"))) {
-            return Type.jar;
-        }
-
-        if (path.equals(ROOT.resolve("plugins"))) {
-            return Type.plugins;
-        }
-
-        return Type.mods;
-    }
 }

@@ -17,8 +17,8 @@
  */
 package com.atlauncher.evnt.manager;
 
-import java.util.LinkedList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import javax.swing.SwingUtilities;
 
@@ -27,20 +27,20 @@ import com.atlauncher.data.Instance;
 import com.atlauncher.evnt.listener.MinecraftLaunchListener;
 
 public final class MinecraftLaunchManager {
-    private static final List<MinecraftLaunchListener> listeners = new LinkedList<>();
+    private static final List<MinecraftLaunchListener> listeners = new CopyOnWriteArrayList<>();
 
     private MinecraftLaunchManager() {
     }
 
-    public static synchronized void addListener(MinecraftLaunchListener listener) {
+    public static void addListener(MinecraftLaunchListener listener) {
         listeners.add(listener);
     }
 
-    public static synchronized void removeListener(MinecraftLaunchListener listener) {
+    public static void removeListener(MinecraftLaunchListener listener) {
         listeners.remove(listener);
     }
 
-    public static synchronized void minecraftLaunching(Instance instance) {
+    public static void minecraftLaunching(Instance instance) {
         SwingUtilities.invokeLater(() -> {
             for (MinecraftLaunchListener listener : listeners) {
                 listener.minecraftLaunching(instance);
@@ -48,7 +48,7 @@ public final class MinecraftLaunchManager {
         });
     }
 
-    public static synchronized void minecraftLaunchFailed(Instance instance, String reason) {
+    public static void minecraftLaunchFailed(Instance instance, String reason) {
         SwingUtilities.invokeLater(() -> {
             for (MinecraftLaunchListener listener : listeners) {
                 listener.minecraftLaunchFailed(instance, reason);
@@ -56,7 +56,7 @@ public final class MinecraftLaunchManager {
         });
     }
 
-    public static synchronized void minecraftLaunched(Instance instance, AbstractAccount account, Process process) {
+    public static void minecraftLaunched(Instance instance, AbstractAccount account, Process process) {
         SwingUtilities.invokeLater(() -> {
             for (MinecraftLaunchListener listener : listeners) {
                 listener.minecraftLaunched(instance, account, process);
@@ -64,7 +64,7 @@ public final class MinecraftLaunchManager {
         });
     }
 
-    public static synchronized void minecraftClosed(Instance instance) {
+    public static void minecraftClosed(Instance instance) {
         SwingUtilities.invokeLater(() -> {
             for (MinecraftLaunchListener listener : listeners) {
                 listener.minecraftClosed(instance);

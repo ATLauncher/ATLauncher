@@ -120,7 +120,6 @@ public class AbstractUiTest extends AssertJSwingTestCaseTemplate {
         MockHelper.mockFileResponse(mockServer, "version.json");
         MockHelper.mockFileResponse(mockServer, "config.json");
         MockHelper.mockFileResponse(mockServer, "minecraft_versions.json");
-        MockHelper.mockFileResponse(mockServer, "java_runtimes.json");
         MockHelper.mockFileResponse(mockServer, "lwjgl.json");
         MockHelper.mockFileResponse(mockServer, "java_runtimes.json");
     }

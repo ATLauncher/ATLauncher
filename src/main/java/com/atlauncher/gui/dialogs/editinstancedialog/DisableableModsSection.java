@@ -34,7 +34,6 @@ import java.awt.event.MouseEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.text.SimpleDateFormat;
@@ -43,9 +42,13 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import javax.swing.Box;
@@ -77,20 +80,21 @@ import org.mini2Dx.gettext.GetText;
 
 import com.atlauncher.App;
 import com.atlauncher.data.DisableableMod;
+import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.Type;
 import com.atlauncher.dbus.DBusUtils;
 import com.atlauncher.gui.dialogs.AddModsDialog;
+import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.network.Analytics;
 import com.atlauncher.network.analytics.AnalyticsEvent;
 import com.atlauncher.utils.FileUtils;
 import com.atlauncher.utils.OS;
-import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.Utils;
 import com.formdev.flatlaf.icons.FlatSearchIcon;
 
-public abstract class DisableableModsSection extends SectionPanel {
+public class DisableableModsSection extends SectionPanel {
     private final JTextField searchField = new JTextField(16);
     private final JPopupMenu tableContextMenu = new JPopupMenu();
     private DefaultTableModel tableModel;
@@ -103,6 +107,7 @@ public abstract class DisableableModsSection extends SectionPanel {
     private RowFilter<DefaultTableModel, Object> enabledRowFilter = null;
     private RowFilter<DefaultTableModel, Object> disabledRowFilter = null;
 
+    private final EditDialog editDialog;
     private final List<Path> filePaths;
     private final List<Type> modTypes;
     private final boolean showVersionColumn;
@@ -126,6 +131,7 @@ public abstract class DisableableModsSection extends SectionPanel {
         List<Type> modTypes, boolean showVersionColumn) {
         super(parent, serverOrInstance);
 
+        this.editDialog = parent;
         this.filePaths = filePaths;
         this.modTypes = modTypes;
         this.showVersionColumn = showVersionColumn;
@@ -141,7 +147,7 @@ public abstract class DisableableModsSection extends SectionPanel {
         if (searchField.getText().length() == 0) {
             searchRowFilter = null;
         } else {
-            searchRowFilter = RowFilter.regexFilter(searchField.getText(), 2);
+            searchRowFilter = RowFilter.regexFilter("(?i)" + Pattern.quote(searchField.getText()), 2);
         }
 
         updateRowFilter();
@@ -358,49 +364,19 @@ public abstract class DisableableModsSection extends SectionPanel {
         tableScrollPane.setDropTarget(new DropTarget() {
             @Override
             public synchronized void drop(DropTargetDropEvent event) {
-                try {
-                    System.out.println(event.getTransferable().getTransferDataFlavors()[0].getHumanPresentableName());
-                    event.acceptDrop(DnDConstants.ACTION_COPY);
+                if (isLaunchingOrLaunched || !event.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                    event.rejectDrop();
+                    return;
+                }
 
-                    // Get the list of dropped files
+                event.acceptDrop(DnDConstants.ACTION_COPY);
+                try {
                     List<File> droppedFiles = (List<File>) event.getTransferable()
                         .getTransferData(DataFlavor.javaFileListFlavor);
-
-                    // Filter out files with invalid extensions
-                    List<File> validFiles = new ArrayList<>();
-                    for (File file : droppedFiles) {
-                        String fileName = file.getName().toLowerCase();
-                        if (fileName.endsWith(".jar") || fileName.endsWith(".zip") || fileName.endsWith(".litemod")) {
-                            validFiles.add(file);
-                        }
-                    }
-
-                    // Add the valid files to the table
-                    for (File file : validFiles) {
-                        DisableableMod mod = DisableableMod.generateMod(file, modTypes.get(0),
-                            App.settings.enableAddedModsByDefault);
-                        File copyTo = mod.getActualFile(instanceOrServer);
-
-                        if (copyTo.exists()) {
-                            LogManager.warn("The file " + file.getName() + " already exists. Not adding!");
-                            continue;
-                        }
-
-                        if (!copyTo.getParentFile().exists()) {
-                            copyTo.getParentFile().mkdirs();
-                        }
-
-                        if (Utils.copyFile(file, copyTo, true)) {
-                            instanceOrServer.getMods().add(mod);
-                            addDataForMod(copyTo.toPath(), mod);
-                        }
-                    }
-
-                    event.dropComplete(true);
+                    event.dropComplete(addFiles(droppedFiles));
                 } catch (Exception e) {
                     LogManager.logStackTrace("Failed dropping file", e);
-                    e.printStackTrace();
-                    event.rejectDrop();
+                    event.dropComplete(false);
                 }
             }
         });
@@ -411,8 +387,8 @@ public abstract class DisableableModsSection extends SectionPanel {
             @Override
             public void actionPerformed(ActionEvent e) {
                 // TODO: Analytics
-                new AddModsDialog(parent, instanceOrServer);
-                parent.refreshTableModels();
+                new AddModsDialog(parent, instanceOrServer, getBrowseSection()).setVisible(true);
+                editDialog.refreshTableModels();
             }
         });
 
@@ -426,32 +402,14 @@ public abstract class DisableableModsSection extends SectionPanel {
                 if (OS.isUsingFlatpak()) {
                     filesChosen = DBusUtils.selectFiles();
                 } else if (App.settings.useNativeFilePicker) {
-                    filesChosen = FileUtils.getFilesUsingFileDialog(parent);
+                    filesChosen = FileUtils.getFilesUsingFileDialog(editDialog);
                 } else {
-                    filesChosen = FileUtils.getFilesUsingJFileChooser(parent);
+                    filesChosen = FileUtils.getFilesUsingJFileChooser(editDialog);
                 }
 
-                for (File file : filesChosen) {
-                    DisableableMod mod = DisableableMod.generateMod(file, modTypes.get(0),
-                        App.settings.enableAddedModsByDefault);
-                    File copyTo = mod.getActualFile(instanceOrServer);
-
-                    if (copyTo.exists()) {
-                        LogManager.warn("The file " + file.getName() + " already exists. Not adding!");
-                        continue;
-                    }
-
-                    if (!copyTo.getParentFile().exists()) {
-                        copyTo.getParentFile().mkdirs();
-                    }
-
-                    if (Utils.copyFile(file, copyTo, true)) {
-                        instanceOrServer.getMods().add(mod);
-                        addDataForMod(copyTo.toPath(), mod);
-                    }
+                if (filesChosen != null) {
+                    addFiles(Arrays.asList(filesChosen));
                 }
-
-                instanceOrServer.save();
             }
         });
 
@@ -567,57 +525,90 @@ public abstract class DisableableModsSection extends SectionPanel {
         }
     }
 
+    private String getBrowseSection() {
+        switch (modTypes.get(0)) {
+            case datapack:
+                return "Data Packs";
+            case plugins:
+                return "Plugins";
+            case resourcepack:
+                return "Resource Packs";
+            case shaderpack:
+                return "Shaders";
+            default:
+                return "Mods";
+        }
+    }
+
+    private boolean addFiles(List<File> files) {
+        boolean added = false;
+        for (File file : files) {
+            if (!file.isFile() || !Utils.isAcceptedModFile(file)) {
+                continue;
+            }
+            DisableableMod mod = DisableableMod.generateMod(file, modTypes.get(0),
+                App.settings.enableAddedModsByDefault);
+            File destination = mod.getActualFile(instanceOrServer);
+            if (destination.exists() || mod.getFile(instanceOrServer).exists()
+                || mod.getDisabledFile(instanceOrServer).exists()) {
+                LogManager.warn("The file " + file.getName() + " already exists. Not adding!");
+                continue;
+            }
+            if (!destination.getParentFile().isDirectory()) {
+                destination.getParentFile().mkdirs();
+            }
+            if (Utils.copyFile(file, destination, true)) {
+                mod.scanInternalModMetadata(destination.toPath());
+                instanceOrServer.getMods().add(mod);
+                addDataForMod(destination.toPath(), mod);
+                added = true;
+            }
+        }
+        if (added) {
+            instanceOrServer.save();
+        }
+        return added;
+    }
+
     public void refreshTableModel() {
-        List<Path> modPaths = instanceOrServer.getModPathsFromFilesystem(this.filePaths);
-
-        List<DisableableMod> newMods = new ArrayList<>();
-
-        List<Pair<Path, DisableableMod>> modsData = modPaths.stream().map(path -> {
-            DisableableMod mod = instanceOrServer.getMods().parallelStream()
-                .filter(m -> {
-                    try {
-                        return modTypes.contains(m.type) && (m.getActualFile(instanceOrServer).toPath().equals(path)
-                            || m.file.equals(path.getFileName().toString().toLowerCase())
-                            || m.file.equals(path.getFileName().toString().toUpperCase()));
-                    } catch (InvalidPathException e) {
-                        LogManager.warn("Invalid path for mod " + m.name);
-                        return false;
-                    }
-                })
-                .findFirst()
-                .orElseGet(() -> {
-                    LogManager
-                        .warn(String.format(
-                            "Failed to find DisableableMod for file %s. Generating DisableableMod for it.",
-                            path.getFileName().toString()));
-
-                    int indexOfModPath = modPaths.indexOf(path.getParent());
-                    DisableableMod generatedMod = DisableableMod.generateMod(path.toFile(),
-                        modTypes.get(indexOfModPath == -1 ? 0 : indexOfModPath), !path.endsWith(".disabled"));
-                    generatedMod.scanInternalModMetadata(path);
-                    newMods.add(generatedMod);
-                    return generatedMod;
-                });
-
-            return new Pair<Path, DisableableMod>(path, mod);
-        }).collect(Collectors.toList());
-
-        instanceOrServer.getMods().addAll(newMods);
-        instanceOrServer.save();
-
-        ignoreTableEvents = true;
-
-        // clear current table model
-        for (int i = tableModel.getRowCount() - 1; i >= 0; i--) {
-            tableModel.removeRow(i);
+        Map<Path, DisableableMod> visibleMods = new LinkedHashMap<>();
+        Set<Path> trackedPaths = new HashSet<>();
+        for (DisableableMod mod : instanceOrServer.getMods()) {
+            if (!mod.wasSelected || mod.skipped) {
+                continue;
+            }
+            File file = mod.getActualFile(instanceOrServer);
+            if (file != null && file.isFile()) {
+                trackedPaths.add(file.toPath());
+                if (modTypes.contains(mod.type)) {
+                    visibleMods.putIfAbsent(file.toPath(), mod);
+                }
+            }
         }
 
-        // add all mods in
-        modsData.forEach(pair -> {
-            addDataForMod(pair.left(), pair.right());
-        });
+        boolean added = false;
+        Path oldDisabledFolder = instanceOrServer.getRoot().resolve("disabledmods");
+        for (Path path : instanceOrServer.getModPathsFromFilesystem(filePaths)) {
+            if (trackedPaths.contains(path)) {
+                continue;
+            }
+            boolean legacyDisabled = path.getParent().equals(oldDisabledFolder);
+            Type type = modTypes.get(filePaths.indexOf(path.getParent()));
+            DisableableMod mod = DisableableMod.generateMod(path.toFile(), type, !legacyDisabled);
+            mod.scanInternalModMetadata(path);
+            instanceOrServer.getMods().add(mod);
+            visibleMods.put(path, mod);
+            added = true;
+        }
+        if (added) {
+            instanceOrServer.save();
+        }
 
+        ignoreTableEvents = true;
+        tableModel.setRowCount(0);
+        visibleMods.forEach(this::addDataForMod);
         ignoreTableEvents = false;
+        updateUIState();
     }
 
     private void addDataForMod(Path left, DisableableMod right) {
@@ -815,9 +806,9 @@ public abstract class DisableableModsSection extends SectionPanel {
                 Optional<DisableableMod> mod = getFirstSelectedMod();
 
                 if (mod.isPresent()) {
-                    OS.openFileExplorer(mod.get().getFile(instanceOrServer).toPath(), true);
+                    OS.openFileExplorer(mod.get().getActualFile(instanceOrServer).toPath(), true);
                 } else {
-                    OS.openFileExplorer(instanceOrServer.getRoot().resolve("mods"), false);
+                    OS.openFileExplorer(filePaths.get(0), false);
                 }
             }
         });
@@ -996,6 +987,10 @@ public abstract class DisableableModsSection extends SectionPanel {
                 : GetText.tr("Select one or more items in the table to the left"));
         }
 
+        downloadMoreSideBarButton.setVisible(
+            (modTypes.get(0) != Type.datapack || instanceOrServer instanceof Instance)
+                && (ConfigManager.getConfigItem("platforms.curseforge.modsEnabled", true)
+                    || ConfigManager.getConfigItem("platforms.modrinth.modsEnabled", true)));
         addFileSideBarButton.setEnabled(!this.isLaunchingOrLaunched);
         refreshSideBarButton.setEnabled(!this.isLaunchingOrLaunched);
     }

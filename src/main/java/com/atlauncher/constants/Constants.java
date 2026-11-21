@@ -102,8 +102,10 @@ public class Constants {
     // if you fork or modify this launcher, you must not use this API key and apply
     // for your own
     public static final String CURSEFORGE_CORE_API_KEY = "$2a$10$.7CSxLm/lnj5lCBSM5jGQ.3SICSX4j9r661AgoB1Rc4Nw8jCMKcv2";
+    public static final String CURSEFORGE_API_KEY_HEADER = "x-api-key";
     public static final String CURSEFORGE_CORE_API_HOST = "api.curseforge.com";
     public static final int CURSEFORGE_MINECRAFT_GAME_ID = 432;
+    public static final String CURSEFORGE_FILE_DOWNLOAD_HOST = "edge.forgecdn.net";
     public static final int CURSEFORGE_FORGE_MODLOADER_ID = 1;
     public static final int CURSEFORGE_FABRIC_MODLOADER_ID = 4;
     public static final int CURSEFORGE_QUILT_MODLOADER_ID = 5;
@@ -120,10 +122,13 @@ public class Constants {
     public static final int CURSEFORGE_RESOURCE_PACKS_SECTION_ID = 12;
     public static final int CURSEFORGE_WORLDS_SECTION_ID = 17;
     public static final int CURSEFORGE_SHADER_PACKS_SECTION_ID = 6552;
+    public static final int CURSEFORGE_DATA_PACKS_SECTION_ID = 6945;
 
     // Modrinth domains, endpoints, config, etc
     public static final String MODRINTH_API_URL = "https://api.modrinth.com/v2";
     public static final String MODRINTH_HOST = "api.modrinth.com";
+    public static final String MODRINTH_FILE_DOWNLOAD_HOST = "cdn.modrinth.com";
+    public static final String MODRINTH_DOWNLOAD_METADATA_HEADER = "modrinth-download-meta";
     public static final String MODRINTH_FABRIC_MOD_ID = "P7dR8mSH";
     public static final String MODRINTH_LEGACY_FABRIC_MOD_ID = "9CJED7xi";
     public static final String MODRINTH_QSL_MOD_ID = "qvIfYCYJ";
@@ -157,7 +162,7 @@ public class Constants {
     public static final String LEGACY_FABRIC_HOST = "maven.legacyfabric.net";
 
     // NeoForge domains, endpoints, etc
-    public static final String NEOFORGE_MAVEN = "https://maven.neoforged.net/";
+    public static final String NEOFORGE_MAVEN = "https://maven.neoforged.net/releases/";
     public static final String NEOFORGE_HOST = "maven.neoforged.net";
 
     // Quilt domains, endpoints, etc

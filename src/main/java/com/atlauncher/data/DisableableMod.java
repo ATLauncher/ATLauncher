@@ -18,13 +18,15 @@
 package com.atlauncher.data;
 
 import java.awt.Color;
-import java.awt.Window;
 import java.io.File;
+import java.io.IOException;
 import java.io.Serializable;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -35,7 +37,6 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.joda.time.format.ISODateTimeFormat;
-import org.mini2Dx.gettext.GetText;
 
 import com.atlauncher.App;
 import com.atlauncher.data.curseforge.CurseForgeAttachment;
@@ -44,16 +45,12 @@ import com.atlauncher.data.curseforge.CurseForgeProject;
 import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.exceptions.InvalidMinecraftVersion;
-import com.atlauncher.gui.dialogs.CurseForgeProjectFileSelectorDialog;
-import com.atlauncher.gui.dialogs.ModrinthVersionSelectorDialog;
-import com.atlauncher.gui.dialogs.ProgressDialog;
+import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.managers.MinecraftManager;
 import com.atlauncher.managers.PerformanceManager;
-import com.atlauncher.network.Analytics;
-import com.atlauncher.network.analytics.AnalyticsEvent;
+import com.atlauncher.network.Download;
 import com.atlauncher.utils.CurseForgeApi;
-import com.atlauncher.utils.FileUtils;
 import com.atlauncher.utils.InternalModMetadataUtils;
 import com.atlauncher.utils.ModrinthApi;
 import com.atlauncher.utils.Pair;
@@ -64,7 +61,7 @@ import com.moandjiezana.toml.Toml;
 
 public class DisableableMod implements Serializable {
     private static final List<Type> nonModTypes = Arrays.asList(Type.resourcepack,
-        Type.texturepack, Type.shaderpack, Type.worlds);
+        Type.texturepack, Type.shaderpack, Type.datapack, Type.worlds);
 
     public String name;
     public String version;
@@ -256,14 +253,9 @@ public class DisableableMod implements Serializable {
             if (!getFile(instanceOrServer).getParentFile().exists()) {
                 getFile(instanceOrServer).getParentFile().mkdir();
             }
-            if (getOldDisabledFile(instanceOrServer).exists()) {
-                if (Utils.moveFile(getOldDisabledFile(instanceOrServer), getFile(instanceOrServer), true)) {
-                    this.disabled = false;
-                }
-            } else {
-                if (Utils.moveFile(getDisabledFile(instanceOrServer), getFile(instanceOrServer), true)) {
-                    this.disabled = false;
-                }
+            if (Utils.moveFile(getDisabledFile(instanceOrServer), getFile(instanceOrServer), true)) {
+                this.disabled = false;
+                return true;
             }
         }
         return false;
@@ -271,16 +263,47 @@ public class DisableableMod implements Serializable {
 
     public boolean disable(ModManagement instanceOrServer) {
         if (!this.disabled) {
-            if (!Files.isDirectory(instanceOrServer.getRoot().resolve("disabledmods"))) {
-                FileUtils.createDirectory(instanceOrServer.getRoot().resolve("disabledmods"));
-            }
-
             if (Utils.moveFile(getFile(instanceOrServer), getDisabledFile(instanceOrServer), true)) {
                 this.disabled = true;
                 return true;
             }
         }
         return false;
+    }
+
+    static boolean installReplacement(Download download, Path cachedFile, Path oldFile, Path newFile) {
+        try {
+            if (!oldFile.equals(newFile) && Files.exists(newFile)) {
+                LogManager.warn("Cannot replace " + oldFile + " because " + newFile + " already exists");
+                return false;
+            }
+            if (download.needToDownload()) {
+                download.downloadFile();
+            }
+
+            Files.createDirectories(newFile.getParent());
+            Path stagedFile = Files.createTempFile(newFile.getParent(), ".mod-update-", ".tmp");
+            try {
+                Files.copy(cachedFile, stagedFile, StandardCopyOption.REPLACE_EXISTING);
+                if (oldFile.equals(newFile)) {
+                    Files.move(stagedFile, newFile, StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    Files.move(stagedFile, newFile);
+                    try {
+                        Files.deleteIfExists(oldFile);
+                    } catch (IOException e) {
+                        Files.deleteIfExists(newFile);
+                        throw e;
+                    }
+                }
+            } finally {
+                Files.deleteIfExists(stagedFile);
+            }
+            return true;
+        } catch (IOException e) {
+            LogManager.logStackTrace("Failed to replace " + oldFile, e);
+            return false;
+        }
     }
 
     public boolean doesFileExist(Instance instance) {
@@ -307,7 +330,16 @@ public class DisableableMod implements Serializable {
         try {
             File enabledFile = getFile(instanceOrServer.getRoot(), instanceOrServer.getMinecraftVersion());
 
-            return enabledFile.toPath().resolveSibling(enabledFile.getName() + ".disabled").toFile();
+            if (enabledFile == null) {
+                return null;
+            }
+
+            File disabledFile = new File(enabledFile.getParentFile(), enabledFile.getName() + ".disabled");
+            File oldDisabledFile = getOldDisabledFile(instanceOrServer);
+            if (!disabledFile.exists() && oldDisabledFile != null && oldDisabledFile.exists()) {
+                return oldDisabledFile;
+            }
+            return disabledFile;
         } catch (InvalidPathException e) {
             LogManager.warn("Invalid path for mod " + this.name);
             return null;
@@ -379,6 +411,9 @@ public class DisableableMod implements Serializable {
                     case shaderpack:
                         dir = base.resolve("shaderpacks").toFile();
                         break;
+                    case datapack:
+                        dir = base.resolve("datapacks").toFile();
+                        break;
                     case dependency:
                         if (mcVersion != null) {
                             dir = base.resolve("mods/" + mcVersion).toFile();
@@ -402,162 +437,6 @@ public class DisableableMod implements Serializable {
 
     public Type getType() {
         return this.type;
-    }
-
-    public Pair<Boolean, Pair<Object, Object>> checkForUpdate(ModManagement instanceOrServer, ModPlatform platform) {
-        Analytics.trackEvent(AnalyticsEvent.simpleEvent("mod_update_check"));
-
-        if (platform == ModPlatform.CURSEFORGE && isFromCurseForge() || (platform == null && isFromCurseForge()
-            && (!isFromModrinth() || App.settings.defaultModPlatform == ModPlatform.CURSEFORGE))) {
-            CurseForgeProject curseForgeProject = CurseForgeApi.getProjectById(curseForgeProjectId);
-            List<CurseForgeFile> curseForgeFiles = CurseForgeApi.getFilesForProject(curseForgeProjectId);
-
-            if (curseForgeFiles == null) {
-                return new Pair<>(false, null);
-            }
-
-            Stream<CurseForgeFile> curseForgeFilesStream = curseForgeFiles.stream()
-                .sorted(Comparator.comparingInt((CurseForgeFile file) -> file.id).reversed());
-
-            if (App.settings.addModRestriction == AddModRestriction.STRICT) {
-                curseForgeFilesStream = curseForgeFilesStream
-                    .filter(file -> file.gameVersions.contains(instanceOrServer.getMinecraftVersion()));
-            }
-
-            if (App.settings.addModRestriction == AddModRestriction.LAX) {
-                try {
-                    List<String> minecraftVersionsToSearch = MinecraftManager.getMajorMinecraftVersions(
-                            instanceOrServer.getMinecraftVersion())
-                        .stream().map(mv -> mv.id).collect(Collectors.toList());
-
-                    curseForgeFilesStream = curseForgeFilesStream.filter(
-                        file -> file.gameVersions.stream()
-                            .anyMatch(gv -> minecraftVersionsToSearch.contains(gv)));
-                } catch (InvalidMinecraftVersion e) {
-                    LogManager.logStackTrace(e);
-                }
-            }
-
-            // filter out files not for our loader
-            curseForgeFilesStream = curseForgeFilesStream.filter(cf -> {
-                if (cf.gameVersions.contains("Fabric") && instanceOrServer.getLoaderVersion() != null
-                    && (instanceOrServer.getLoaderVersion().isFabric()
-                    || instanceOrServer.getLoaderVersion().isLegacyFabric()
-                    || instanceOrServer.getLoaderVersion().isQuilt())) {
-                    return true;
-                }
-
-                if (cf.gameVersions.contains("NeoForge") && instanceOrServer.getLoaderVersion() != null
-                    && instanceOrServer.getLoaderVersion().isNeoForge()) {
-                    return true;
-                }
-
-                if (cf.gameVersions.contains("Forge") && instanceOrServer.getLoaderVersion() != null
-                    && instanceOrServer.getLoaderVersion().isForge()) {
-                    return true;
-                }
-
-                if (cf.gameVersions.contains("Quilt") && instanceOrServer.getLoaderVersion() != null
-                    && instanceOrServer.getLoaderVersion().isQuilt()) {
-                    return true;
-                }
-
-                // if there's no loaders, assume the mod is untagged so we should show it
-                if (!cf.gameVersions.contains("Fabric") && !cf.gameVersions.contains(
-                    "NeoForge") && !cf.gameVersions.contains("Forge") && !cf.gameVersions.contains("Quilt")) {
-                    return true;
-                }
-
-                return false;
-            });
-
-            List<CurseForgeFile> filteredVersions = curseForgeFilesStream.collect(Collectors.toList());
-
-            if (filteredVersions.stream().noneMatch(file -> file.id > curseForgeFileId)) {
-                return new Pair<>(false, null);
-            }
-
-            return new Pair<>(true, new Pair<>(curseForgeProject, filteredVersions));
-        } else if (platform == ModPlatform.MODRINTH && isFromModrinth() || (platform == null && isFromModrinth()
-            && (!isFromCurseForge() || App.settings.defaultModPlatform == ModPlatform.MODRINTH))) {
-            ModrinthProject mod = ModrinthApi.getProject(modrinthProject.id);
-            List<ModrinthVersion> versions = ModrinthApi.getVersions(modrinthProject.id,
-                instanceOrServer.getMinecraftVersion(),
-                instanceOrServer.getLoaderVersion());
-
-            if (versions == null) {
-                return new Pair<>(false, null);
-            }
-
-            Stream<ModrinthVersion> versionsStream = versions.stream()
-                .sorted(Comparator.comparing((ModrinthVersion version) -> version.datePublished).reversed());
-
-            if (App.settings.addModRestriction == AddModRestriction.STRICT) {
-                versionsStream = versionsStream.filter(
-                    v -> v.gameVersions.contains(instanceOrServer.getMinecraftVersion()));
-            }
-
-            List<ModrinthVersion> filteredVersions = versionsStream.collect(Collectors.toList());
-
-            if (filteredVersions.stream()
-                .noneMatch(v -> ISODateTimeFormat.dateTimeParser().parseDateTime(v.datePublished)
-                    .minusSeconds(1)
-                    .isAfter(
-                        ISODateTimeFormat.dateTimeParser().parseDateTime(modrinthVersion.datePublished)))) {
-                return new Pair<>(false, null);
-            }
-
-            return new Pair<>(true, new Pair<>(mod, filteredVersions));
-        }
-
-        return new Pair<>(false, null);
-    }
-
-    public boolean reinstall(Window parent, ModManagement instanceOrServer) {
-        return reinstall(parent, instanceOrServer, null);
-    }
-
-    public boolean reinstall(Window parent, ModManagement instanceOrServer, ModPlatform platform) {
-        Analytics.trackEvent(AnalyticsEvent.simpleEvent("mod_reinstall"));
-
-        if (platform == ModPlatform.CURSEFORGE || (platform == null && isFromCurseForge()
-            && (!isFromModrinth() || App.settings.defaultModPlatform == ModPlatform.CURSEFORGE))) {
-            ProgressDialog<CurseForgeProject> dialog = new ProgressDialog<>(
-                // #. {0} is the platform were getting files from (e.g. CurseForge/Modrinth)
-                GetText.tr("Getting Files From {0}", "CurseForge"),
-                // #. {0} is the platform were getting files from (e.g. CurseForge/Modrinth)
-                0, GetText.tr("Getting Files From {0}", "CurseForge"), "Cancelled getting files from CurseForge",
-                parent);
-            dialog.addThread(new Thread(() -> {
-                dialog.setReturnValue(CurseForgeApi.getProjectById(curseForgeProjectId));
-                dialog.close();
-            }));
-            dialog.start();
-
-            CurseForgeProjectFileSelectorDialog curseForgeProjectFileSelectorDialog = new CurseForgeProjectFileSelectorDialog(
-                parent, dialog.getReturnValue(), instanceOrServer, curseForgeFileId,
-                false);
-            curseForgeProjectFileSelectorDialog.setVisible(true);
-        } else if (platform == ModPlatform.MODRINTH || (platform == null && isFromModrinth()
-            && (!isFromCurseForge() || App.settings.defaultModPlatform == ModPlatform.MODRINTH))) {
-            ProgressDialog<ModrinthProject> dialog = new ProgressDialog<>(
-                // #. {0} is the platform were getting files from (e.g. CurseForge/Modrinth)
-                GetText.tr("Getting Files From {0}", "Modrinth"), 0,
-                // #. {0} is the platform were getting files from (e.g. CurseForge/Modrinth)
-                GetText.tr("Getting Files From {0}", "Modrinth"), "Cancelled getting files from Modrinth", parent);
-            dialog.addThread(new Thread(() -> {
-                dialog.setReturnValue(ModrinthApi.getProject(modrinthProject.id));
-                dialog.close();
-            }));
-            dialog.start();
-
-            ModrinthVersionSelectorDialog modrinthVersionSelectorDialog = new ModrinthVersionSelectorDialog(parent,
-                dialog.getReturnValue(), instanceOrServer, modrinthVersion.id,
-                false);
-            modrinthVersionSelectorDialog.setVisible(true);
-        }
-
-        return true;
     }
 
     public String getDiscordInviteUrl() {
@@ -618,6 +497,10 @@ public class DisableableMod implements Serializable {
         mod.userAdded = true;
         mod.wasSelected = true;
         mod.file = file.getName();
+        if (mod.file.endsWith(".disabled")) {
+            mod.file = mod.file.substring(0, mod.file.length() - ".disabled".length());
+            mod.disabled = true;
+        }
         mod.type = type;
         mod.optional = true;
         mod.name = file.getName();
@@ -961,6 +844,9 @@ public class DisableableMod implements Serializable {
 
     public Pair<Boolean, Pair<Object, Object>> checkForUpdateOnModrinth(ModManagement instanceOrServer,
         ModrinthProject modrinthProject, boolean reinstalling) {
+        if (modrinthProject == null || (!reinstalling && this.modrinthVersion == null)) {
+            return new Pair<>(false, null);
+        }
         this.modrinthProject = modrinthProject;
 
         List<ModrinthVersion> versions = ModrinthApi.getVersions(modrinthProject.id,
@@ -973,6 +859,10 @@ public class DisableableMod implements Serializable {
 
         Stream<ModrinthVersion> versionsStream = versions.stream()
             .sorted(Comparator.comparing((ModrinthVersion version) -> version.datePublished).reversed());
+
+        if (this.type == Type.datapack) {
+            versionsStream = versionsStream.filter(v -> v.loaders != null && v.loaders.contains("datapack"));
+        }
 
         if (App.settings.addModRestriction == AddModRestriction.STRICT) {
             versionsStream = versionsStream.filter(
@@ -995,6 +885,9 @@ public class DisableableMod implements Serializable {
 
     public Pair<Boolean, Pair<Object, Object>> checkforUpdateOnCurseForge(ModManagement instanceOrServer,
         CurseForgeProject curseForgeProject, boolean reinstalling) {
+        if (curseForgeProject == null) {
+            return new Pair<>(false, null);
+        }
         this.curseForgeProject = curseForgeProject;
         List<CurseForgeFile> curseForgeFiles = CurseForgeApi.getFilesForProject(curseForgeProject.id);
 
@@ -1026,6 +919,8 @@ public class DisableableMod implements Serializable {
 
         // filter out files not for our loader
         if (!nonModTypes.contains(this.type)) {
+            List<String> forgeCompatibleVersions = ConfigManager
+                .getConfigItem("loaders.neoforge.forgeCompatibleMinecraftVersions", Collections.emptyList());
             curseForgeFilesStream = curseForgeFilesStream.filter(cf -> {
                 if (cf.gameVersions.contains("Fabric") && instanceOrServer.getLoaderVersion() != null
                     && (instanceOrServer.getLoaderVersion().isFabric()
@@ -1040,7 +935,9 @@ public class DisableableMod implements Serializable {
                 }
 
                 if (cf.gameVersions.contains("Forge") && instanceOrServer.getLoaderVersion() != null
-                    && instanceOrServer.getLoaderVersion().isForge()) {
+                    && (instanceOrServer.getLoaderVersion().isForge()
+                        || (instanceOrServer.getLoaderVersion().isNeoForge()
+                            && forgeCompatibleVersions.contains(instanceOrServer.getMinecraftVersion())))) {
                     return true;
                 }
 

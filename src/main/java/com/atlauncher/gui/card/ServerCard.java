@@ -189,12 +189,8 @@ public class ServerCard extends CollapsiblePanel {
     }
 
     private void openEditServerDialog() {
-        openEditServerDialog(null);
-    }
-
-    private void openEditServerDialog(Integer selectedTabIndex) {
         if (editDialog == null) {
-            editDialog = new EditDialog(server, selectedTabIndex);
+            editDialog = new EditDialog(server, null);
             editDialog.addWindowListener(new WindowAdapter() {
                 @Override
                 public void windowClosed(WindowEvent e) {
@@ -203,10 +199,6 @@ public class ServerCard extends CollapsiblePanel {
             });
         } else {
             editDialog.requestFocus();
-
-            if (selectedTabIndex != null) {
-                editDialog.tabbedPane.setSelectedIndex(selectedTabIndex);
-            }
         }
 
     }

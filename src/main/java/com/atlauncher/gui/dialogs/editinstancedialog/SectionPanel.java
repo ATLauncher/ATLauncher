@@ -18,6 +18,7 @@
 package com.atlauncher.gui.dialogs.editinstancedialog;
 
 import java.awt.BorderLayout;
+import java.awt.Window;
 
 import javax.swing.JPanel;
 import javax.swing.border.EmptyBorder;
@@ -29,11 +30,11 @@ import com.atlauncher.evnt.listener.MinecraftLaunchListener;
 import com.atlauncher.evnt.manager.MinecraftLaunchManager;
 
 public abstract class SectionPanel extends JPanel implements MinecraftLaunchListener {
-    protected EditDialog parent;
-    protected ModManagement instanceOrServer;
+    protected final Window parent;
+    protected final ModManagement instanceOrServer;
     protected boolean isLaunchingOrLaunched = false;
 
-    public SectionPanel(EditDialog parent, ModManagement instanceOrServer) {
+    public SectionPanel(Window parent, ModManagement instanceOrServer) {
         super();
 
         this.instanceOrServer = instanceOrServer;
@@ -41,8 +42,18 @@ public abstract class SectionPanel extends JPanel implements MinecraftLaunchList
 
         setBorder(new EmptyBorder(5, 5, 5, 5));
         setLayout(new BorderLayout());
+    }
 
+    @Override
+    public void addNotify() {
+        super.addNotify();
         MinecraftLaunchManager.addListener(this);
+    }
+
+    @Override
+    public void removeNotify() {
+        MinecraftLaunchManager.removeListener(this);
+        super.removeNotify();
     }
 
     public abstract void updateUIState();

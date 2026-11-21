@@ -21,12 +21,12 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.util.Collections;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
-import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -41,10 +41,8 @@ import com.atlauncher.builders.HTMLBuilder;
 import com.atlauncher.data.AbstractAccount;
 import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
-import com.atlauncher.data.Server;
 import com.atlauncher.evnt.listener.MinecraftLaunchListener;
 import com.atlauncher.evnt.manager.MinecraftLaunchManager;
-import com.atlauncher.evnt.manager.TabChangeManager;
 import com.atlauncher.managers.DialogManager;
 import com.atlauncher.network.Analytics;
 import com.atlauncher.network.analytics.AnalyticsEvent;
@@ -55,9 +53,10 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
     private Process runningProcess = null;
     private boolean launching = false;
 
-    public JTabbedPane tabbedPane = new JTabbedPane(JTabbedPane.LEFT);
+    private final JTabbedPane tabbedPane = new JTabbedPane(JTabbedPane.LEFT);
 
-    private final ModsSection modsSection;
+    private final DisableableModsSection modsSection;
+    private final DisableableModsSection dataPacksSection;
     private final ResourcePacksSection resourcePacksSection;
     private final ShaderPacksSection shaderPacksSection;
     private final NotesSection notesSection;
@@ -66,7 +65,7 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
     private final JButton playOfflineButton = new JButton(GetText.tr("Play Offline"));
     private final JButton playButton = new JButton(GetText.tr("Play"));
 
-    public EditDialog(ModManagement instanceOrServer, Integer selectedTabIndex) {
+    public EditDialog(ModManagement instanceOrServer, Class<? extends SectionPanel> selectedSection) {
         super(GetText.tr("Editing {0} {1}", instanceOrServer instanceof Instance ? "Instance" : "Server",
             instanceOrServer.getName()));
 
@@ -78,21 +77,29 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
         setLayout(new BorderLayout());
         setResizable(true);
         setMinimumSize(new Dimension(950, 600));
-        setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent arg0) {
-                MinecraftLaunchManager.removeListener(EditDialog.this);
                 close();
             }
         });
 
-        modsSection = new ModsSection(this, this.instanceOrServer);
-        resourcePacksSection = new ResourcePacksSection(this, this.instanceOrServer);
-        shaderPacksSection = new ShaderPacksSection(this, this.instanceOrServer);
+        modsSection = instanceOrServer.supportsPlugins()
+            ? new DisableableModsSection(this, instanceOrServer,
+                Collections.singletonList(instanceOrServer.getRoot().resolve("plugins")),
+                Collections.singletonList(com.atlauncher.data.Type.plugins), true)
+            : new ModsSection(this, instanceOrServer);
+        dataPacksSection = new DisableableModsSection(this, instanceOrServer,
+            Collections.singletonList(instanceOrServer.getRoot().resolve("datapacks")),
+            Collections.singletonList(com.atlauncher.data.Type.datapack), false);
+        resourcePacksSection = instanceOrServer instanceof Instance
+            ? new ResourcePacksSection(this, instanceOrServer) : null;
+        shaderPacksSection = instanceOrServer instanceof Instance
+            ? new ShaderPacksSection(this, instanceOrServer) : null;
         notesSection = new NotesSection(this, this.instanceOrServer);
 
-        setupTabbedPane(selectedTabIndex);
+        setupTabbedPane(selectedSection);
 
         if (instanceOrServer instanceof Instance) {
             setupBottomPanel();
@@ -117,43 +124,64 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
         dispose();
     }
 
-    private void setupTabbedPane(Integer selectedTabIndex) {
+    private void setupTabbedPane(Class<? extends SectionPanel> selectedSection) {
         tabbedPane.setFont(App.THEME.getNormalFont().deriveFont(14.0F));
         tabbedPane.addTab(GetText.tr("Information"), new InformationSection(this, instanceOrServer));
-        tabbedPane.addTab(GetText.tr("Mods"), modsSection);
-        tabbedPane.addTab(GetText.tr("Resource Packs"), resourcePacksSection);
-        tabbedPane.addTab(GetText.tr("Shader Packs"), shaderPacksSection);
+        tabbedPane.addTab(instanceOrServer.supportsPlugins() ? GetText.tr("Plugins") : GetText.tr("Mods"),
+            modsSection);
+        tabbedPane.addTab(GetText.tr("Data Packs"), dataPacksSection);
+        if (instanceOrServer instanceof Instance) {
+            tabbedPane.addTab(GetText.tr("Resource Packs"), resourcePacksSection);
+            tabbedPane.addTab(GetText.tr("Shader Packs"), shaderPacksSection);
+        }
         tabbedPane.addTab(GetText.tr("Logs"), new LogsSection(this, instanceOrServer));
         tabbedPane.addTab(GetText.tr("Notes"), notesSection);
-        tabbedPane.addTab(GetText.tr("Export"), new ExportSection(this, instanceOrServer));
-        tabbedPane.addTab(GetText.tr("Settings"), new SettingsSection(this, instanceOrServer));
+        if (instanceOrServer instanceof Instance) {
+            tabbedPane.addTab(GetText.tr("Export"), new ExportSection(this, instanceOrServer));
+            tabbedPane.addTab(GetText.tr("Settings"), new SettingsSection(this, instanceOrServer));
+        }
         tabbedPane.setOpaque(true);
-
-        tabbedPane.addChangeListener(e -> {
-            Analytics.sendScreenView(
-                String.format("Edit Instance Dialog - %s",
-                    tabbedPane.getSelectedComponent().getClass().getSimpleName()));
-            TabChangeManager.post(tabbedPane.getSelectedIndex());
-        });
-
-        if (selectedTabIndex == null) {
-            Analytics.sendScreenView(
-                String.format("Edit Instance Dialog - %s",
-                    tabbedPane.getSelectedComponent().getClass().getSimpleName()));
-        } else {
-            tabbedPane.setSelectedIndex(selectedTabIndex);
+        if (selectedSection != null) {
+            selectSection(selectedSection);
         }
-
-        if (instanceOrServer instanceof Server) {
-            tabbedPane.removeTabAt(2);
-            tabbedPane.removeTabAt(3);
-            tabbedPane.removeTabAt(6);
-            tabbedPane.removeTabAt(7);
-        }
+        tabbedPane.addChangeListener(e -> trackSectionView());
+        trackSectionView();
 
         tabbedPane.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, UIManager.getColor("Component.borderColor")));
 
         add(tabbedPane, BorderLayout.CENTER);
+    }
+
+    void selectModsSection() {
+        tabbedPane.setSelectedComponent(modsSection);
+    }
+
+    void reinstallAllMods() {
+        selectModsSection();
+        modsSection.refreshTableModel();
+        modsSection.reinstallAllMods();
+    }
+
+    public void selectSection(Class<? extends SectionPanel> section) {
+        for (int i = 0; i < tabbedPane.getTabCount(); i++) {
+            if (section.isInstance(tabbedPane.getComponentAt(i))) {
+                tabbedPane.setSelectedIndex(i);
+                return;
+            }
+        }
+    }
+
+    private void trackSectionView() {
+        if (tabbedPane.getSelectedComponent() != null) {
+            Analytics.sendScreenView(String.format("Edit Instance Dialog - %s",
+                tabbedPane.getSelectedComponent().getClass().getSimpleName()));
+        }
+    }
+
+    @Override
+    public void dispose() {
+        MinecraftLaunchManager.removeListener(this);
+        super.dispose();
     }
 
     private void setupBottomPanel() {
@@ -211,7 +239,7 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
 
         boolean isLaunchingOrLaunched = launching || runningProcess != null;
 
-        endProcessButton.setVisible(isLaunchingOrLaunched);
+        endProcessButton.setVisible(runningProcess != null);
 
         playButton.setEnabled(!isLaunchingOrLaunched);
         playButton.setToolTipText(!isLaunchingOrLaunched ? null : GetText.tr("Minecraft is already running"));
@@ -222,8 +250,11 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
 
     public void refreshTableModels() {
         modsSection.refreshTableModel();
-        resourcePacksSection.refreshTableModel();
-        shaderPacksSection.refreshTableModel();
+        dataPacksSection.refreshTableModel();
+        if (instanceOrServer instanceof Instance) {
+            resourcePacksSection.refreshTableModel();
+            shaderPacksSection.refreshTableModel();
+        }
     }
 
     @Override

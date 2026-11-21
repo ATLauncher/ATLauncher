@@ -18,7 +18,7 @@
 package com.atlauncher.gui.dialogs;
 
 import java.awt.BorderLayout;
-import java.awt.Dialog;
+import java.awt.Window;
 import java.awt.Dimension;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -36,8 +36,8 @@ import com.atlauncher.builders.HTMLBuilder;
 import com.atlauncher.utils.OS;
 
 public class ModrinthExportOverridesDialog extends JDialog {
-    public ModrinthExportOverridesDialog(Dialog parent, String text) {
-        super(parent, GetText.tr("Overrides Included"), true);
+    public ModrinthExportOverridesDialog(Window parent, String text) {
+        super(parent, GetText.tr("Overrides Included"), ModalityType.APPLICATION_MODAL);
 
         setLocationRelativeTo(parent);
         setMinimumSize(new Dimension(500, 400));

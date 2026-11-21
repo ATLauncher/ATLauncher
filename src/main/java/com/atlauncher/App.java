@@ -64,6 +64,7 @@ import com.atlauncher.constants.Constants;
 import com.atlauncher.data.Instance;
 import com.atlauncher.data.Language;
 import com.atlauncher.data.Pack;
+import com.atlauncher.data.Server;
 import com.atlauncher.data.Settings;
 import com.atlauncher.gui.HoverLineBorder;
 import com.atlauncher.gui.LauncherConsole;
@@ -77,6 +78,7 @@ import com.atlauncher.managers.DialogManager;
 import com.atlauncher.managers.InstanceManager;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.managers.PackManager;
+import com.atlauncher.managers.ServerManager;
 import com.atlauncher.network.Download;
 import com.atlauncher.network.ErrorReporting;
 import com.atlauncher.themes.ATLauncherLaf;
@@ -233,6 +235,19 @@ public class App {
     public static String autoLaunch = null;
 
     /**
+     * This sets a server to auto launch on startup
+     */
+    public static String autoLaunchServer = null;
+
+    /**
+     * This will tell the launcher to show the server GUI. This is only effective when combined with the --launch-server
+     * parameter.
+     * <p/>
+     * --server-gui
+     */
+    public static boolean serverGui = false;
+
+    /**
      * This is the Settings instance which holds all the users settings.
      */
     public static Settings settings;
@@ -371,6 +386,22 @@ public class App {
 
         boolean open = true;
 
+        if (autoLaunchServer != null) {
+            Optional<Server> server = ServerManager.getServers().stream().filter(
+                    i -> i.getName().equalsIgnoreCase(autoLaunchServer)
+                        || i.getSafeName().equalsIgnoreCase(autoLaunchServer))
+                .findFirst();
+            if (server.isPresent()) {
+                String launchArg = serverGui ? "" : "nogui";
+                LogManager.info("Starting server " + server.get().getSafeName() + (serverGui ? " with " : " without ")
+                    + "GUI");
+                boolean closeAfterServer = (closeLauncher && autoLaunch == null);
+                server.get().launch(launchArg, closeAfterServer);
+            } else {
+                LogManager.error("Couldn't find server with name of " + autoLaunchServer + " to auto launch.");
+            }
+        }
+
         if (autoLaunch != null) {
             Optional<Instance> instance = InstanceManager.getInstances().stream().filter(
                     i -> i.getName().equalsIgnoreCase(autoLaunch) || i.getSafeName().equalsIgnoreCase(autoLaunch))
@@ -411,6 +442,7 @@ public class App {
     private static void checkIfNeedToUpdateBundledJre() {
         if (ConfigManager.getConfigItem("bundledJre.promptToUpdate", false)
             && Java.shouldPromptToUpdateBundledJre()) {
+            boolean isForced = ConfigManager.getConfigItem("outdatedJavaPrompt.forced", false) == true;
 
             boolean shouldUpdateBundledJre;
             // auto update if the user has installed the bundled JRE previously
@@ -419,8 +451,15 @@ public class App {
             } else {
                 String dialogTitle;
                 String dialogText;
-                if (Java.getLauncherJavaVersionNumber() < ConfigManager.getConfigItem("bundledJre.majorVersion",
-                    17.0).intValue()) {
+                if (isForced) {
+                    dialogTitle = GetText.tr("Using Out Of Date Java");
+                    dialogText = GetText.tr(
+                        "You're running an out of date version of Java.<br/><br/>The launcher requires at least Java " +
+                            "{0} to run.<br/><br/>The launcher can install this automatically for you, otherwise the " +
+                            "launcher will exit.<br/><br/>Do you want to install it now?",
+                        ConfigManager.getConfigItem("bundledJre.majorVersion", 17.0));
+                } else if (Java.getLauncherJavaVersionNumber() < ConfigManager.getConfigItem("bundledJre" +
+                    ".majorVersion", 17.0).intValue()) {
                     dialogTitle = GetText.tr("Using Out Of Date Java");
                     dialogText = GetText.tr(
                         "You're running an out of date version of Java.<br/><br/>In the future the launcher will no longer work without updating this.<br/><br/>This process is automatic and doesn't affect any Java installs outside of the launcher.<br/><br/>Do you want to do it now?");
@@ -437,6 +476,10 @@ public class App {
                     .setType(DialogManager.WARNING).show();
 
                 shouldUpdateBundledJre = ret == 0;
+            }
+
+            if (!shouldUpdateBundledJre && isForced) {
+                System.exit(0);
             }
 
             if (shouldUpdateBundledJre) {
@@ -1016,6 +1059,11 @@ public class App {
         parser.accepts("launch",
                 "The name of an instance to automatically launch. Can be the instances directory name in the file system or the full name of the instance.")
             .withRequiredArg().ofType(String.class);
+        parser.accepts("launch-server",
+                "The name of an server to automatically launch. Can be the server's directory name in the file " +
+                        "system or the full name of the server.")
+                .withRequiredArg().ofType(String.class);
+        parser.accepts("server-gui", "If the server GUI should be shown").withOptionalArg().ofType(Boolean.class);
         parser.accepts("proxy-type", "The type of proxy to use. Can be \"SOCKS\", \"DIRECT\" or \"HTTP\".")
             .withRequiredArg().ofType(String.class);
         parser.accepts("proxy-host", "The host of the proxy to use.").withRequiredArg().ofType(String.class);
@@ -1031,6 +1079,7 @@ public class App {
 
         OptionSet options = parser.parse(args);
         autoLaunch = options.has("launch") ? (String) options.valueOf("launch") : null;
+        autoLaunchServer = options.has("launch-server") ? (String) options.valueOf("launch-server") : null;
 
         if (options.has("help")) {
             try {
@@ -1134,6 +1183,11 @@ public class App {
         closeLauncher = options.has("close-launcher");
         if (closeLauncher) {
             LogManager.debug("Closing launcher once Minecraft is launched!");
+        }
+
+        serverGui = options.has("server-gui");
+        if (serverGui) {
+            LogManager.debug("Launching server with GUI!");
         }
 
         if (options.has("proxy-type") && options.has("proxy-host") && options.has("proxy-port")) {

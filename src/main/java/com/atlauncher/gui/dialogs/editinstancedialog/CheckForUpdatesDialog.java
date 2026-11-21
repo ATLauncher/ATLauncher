@@ -25,7 +25,6 @@ import java.awt.event.ActionListener;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -199,14 +198,14 @@ public class CheckForUpdatesDialog extends JDialog {
                                 CurseForgeFile updateVersion = (CurseForgeFile) modUpdateCard
                                     .getVersionUpdatingTo();
 
-                                return modUpdateCard.isUpdating() && currentVersion.id != updateVersion.id;
+                                return modUpdateCard.isUpdating() && (reinstalling || currentVersion.id != updateVersion.id);
                             } else if (modUpdateCard.isModrinthMod()) {
                                 ModrinthVersion currentVersion = (ModrinthVersion) modUpdateCard
                                     .getCurrentVersion();
                                 ModrinthVersion updateVersion = (ModrinthVersion) modUpdateCard
                                     .getVersionUpdatingTo();
 
-                                return modUpdateCard.isUpdating() && !currentVersion.id.equals(updateVersion.id);
+                                return modUpdateCard.isUpdating() && (reinstalling || !currentVersion.id.equals(updateVersion.id));
                             }
 
                             return false;
@@ -230,7 +229,7 @@ public class CheckForUpdatesDialog extends JDialog {
                         } else if (mod.right().left() instanceof ModrinthProject) {
                             ModrinthVersion updateVersion = (ModrinthVersion) mod.right().right();
 
-                            return updateVersion.getPrimaryFile().size;
+                            return updateVersion.getPrimaryFile().size == null ? 0 : updateVersion.getPrimaryFile().size;
                         }
 
                         return 0;
@@ -268,7 +267,9 @@ public class CheckForUpdatesDialog extends JDialog {
                                     project, updateVersion, progressClient);
                             }
 
-                            updatedMods.put(mod.left(), newMod);
+                            if (newMod != null) {
+                                updatedMods.put(mod.left(), newMod);
+                            }
                         });
                     }
                     executorService.shutdown();
@@ -451,11 +452,6 @@ public class CheckForUpdatesDialog extends JDialog {
         }
     }
 
-    // Request heirachy:
-    // 1. Get latest versions of all mods - /v2/version_files/update
-    // 1a. For reinstalling get the users version of all mods - /v2/version_files
-    // 2. Get all projects that have a matching file from api - /v2/projects?ids=[]
-    // 3. In parallel get all files for those projects matching loader/mc version - /v2/project/???/version
     private void checkForUpdatesOnModrinth(List<DisableableMod> mods,
         Map<DisableableMod, Pair<Object, Object>> modUpdates,
         List<DisableableMod> modsCheckedForUpdates) {
@@ -470,53 +466,37 @@ public class CheckForUpdatesDialog extends JDialog {
                 }
             });
 
-        Collection<String> values = sha1Hashes.values();
-        Map<String, ModrinthVersion> latestVersionsFromHash = reinstalling ? ModrinthApi.getVersionsFromSha1Hashes(
-            values.toArray(new String[values.size()]))
-            : ModrinthApi.getLatestVersionFromSha1Hashes(
-                values.toArray(new String[values.size()]), instanceOrServer.getMinecraftVersion(),
-                instanceOrServer.getLoaderVersion());
+        Map<String, ModrinthVersion> installedVersions = ModrinthApi.getVersionsFromSha1Hashes(
+            sha1Hashes.values().toArray(new String[0]));
+        if (installedVersions == null || installedVersions.isEmpty()) {
+            return;
+        }
 
-        List<DisableableMod> modsWithVersions = mods.stream().filter(dm -> {
-            ModrinthVersion modrinthVersion = latestVersionsFromHash.get(sha1Hashes.get(dm));
-
-            if (modrinthVersion == null) {
-                return false;
-            }
-
-            modsCheckedForUpdates.add(dm);
-
-            // if there is no mod info for the mod from Modrinth, but we have found it on there, add it
-            if ((dm.modrinthProject == null || dm.modrinthVersion == null) && !dm.dontScanOnModrinth) {
-                ModrinthProject modrinthProject = ModrinthApi.getProject(modrinthVersion.projectId);
-
-                if (modrinthProject != null) {
-                    ModrinthVersion currentModrinthVersion = ModrinthApi.getVersionFromSha1Hash(sha1Hashes.get(dm));
-
-                    if (currentModrinthVersion != null) {
-                        dm.modrinthProject = modrinthProject;
-                        dm.modrinthVersion = currentModrinthVersion;
-                    } else {
-                        dm.dontScanOnModrinth = true;
-                    }
-                }
-            }
-
-            return reinstalling || !dm.modrinthVersion.id.equals(modrinthVersion.id);
-        }).collect(Collectors.toList());
-
-        if (modsWithVersions.size() == 0) {
+        List<DisableableMod> modsWithVersions = mods.stream()
+            .filter(mod -> installedVersions.containsKey(sha1Hashes.get(mod)))
+            .collect(Collectors.toList());
+        if (modsWithVersions.isEmpty()) {
             return;
         }
 
         Map<String, ModrinthProject> projectIdsToProjects = ModrinthApi.getProjectsAsMap(
-            modsWithVersions.parallelStream().map(mv -> mv.modrinthProject.id)
-                .toArray(String[]::new));
+            modsWithVersions.stream().map(mod -> installedVersions.get(sha1Hashes.get(mod)).projectId)
+                .distinct().toArray(String[]::new));
+        if (projectIdsToProjects == null) {
+            return;
+        }
 
         modsWithVersions.forEach(dm -> {
+            ModrinthVersion installedVersion = installedVersions.get(sha1Hashes.get(dm));
+            ModrinthProject project = projectIdsToProjects.get(installedVersion.projectId);
+            if (project == null) {
+                return;
+            }
+            modsCheckedForUpdates.add(dm);
             executorService.execute(() -> {
+                dm.modrinthVersion = installedVersion;
                 Pair<Boolean, Pair<Object, Object>> update = dm.checkForUpdateOnModrinth(instanceOrServer,
-                    projectIdsToProjects.get(dm.modrinthProject.id), reinstalling);
+                    project, reinstalling);
 
                 if (update.left()) {
                     modUpdates.put(dm, update.right());
@@ -570,6 +550,9 @@ public class CheckForUpdatesDialog extends JDialog {
                                 if (curseForgeProject != null) {
                                     modsCheckedForUpdates.add(dm);
                                     executorService.execute(() -> {
+                                        dm.curseForgeProjectId = curseForgeProject.id;
+                                        dm.curseForgeFileId = foundMod.file.id;
+                                        dm.curseForgeFile = foundMod.file;
                                         Pair<Boolean, Pair<Object, Object>> update = dm
                                             .checkforUpdateOnCurseForge(instanceOrServer,
                                                 curseForgeProject, reinstalling);

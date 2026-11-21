@@ -49,6 +49,9 @@ import com.atlauncher.gui.components.DropDownButton;
 import com.atlauncher.gui.components.ImagePanel;
 import com.atlauncher.gui.dialogs.ProgressDialog;
 import com.atlauncher.gui.dialogs.editinstancedialog.EditDialog;
+import com.atlauncher.gui.dialogs.editinstancedialog.ExportSection;
+import com.atlauncher.gui.dialogs.editinstancedialog.SectionPanel;
+import com.atlauncher.gui.dialogs.editinstancedialog.SettingsSection;
 import com.atlauncher.managers.AccountManager;
 import com.atlauncher.managers.DialogManager;
 import com.atlauncher.managers.InstanceManager;
@@ -294,7 +297,7 @@ public class InstanceCard extends CollapsiblePanel {
         this.settingsButton.addActionListener(e -> {
             Analytics.trackEvent(AnalyticsEvent.forInstanceEvent("instance_settings", instance));
 
-            openEditInstanceDialog(7);
+            openEditInstanceDialog(SettingsSection.class);
         });
         this.deleteButton.addActionListener(e -> {
             int ret = DialogManager.yesNoDialog(false).setTitle(GetText.tr("Delete Instance"))
@@ -316,7 +319,7 @@ public class InstanceCard extends CollapsiblePanel {
         });
         this.exportButton.addActionListener(e -> {
             Analytics.trackEvent(AnalyticsEvent.forInstanceEvent("instance_export", instance));
-            openEditInstanceDialog(6);
+            openEditInstanceDialog(ExportSection.class);
         });
     }
 
@@ -324,9 +327,9 @@ public class InstanceCard extends CollapsiblePanel {
         openEditInstanceDialog(null);
     }
 
-    private void openEditInstanceDialog(Integer selectedTabIndex) {
+    private void openEditInstanceDialog(Class<? extends SectionPanel> selectedSection) {
         if (editDialog == null) {
-            editDialog = new EditDialog(instance, selectedTabIndex);
+            editDialog = new EditDialog(instance, selectedSection);
             editDialog.addWindowListener(new WindowAdapter() {
                 @Override
                 public void windowClosed(WindowEvent e) {
@@ -336,8 +339,8 @@ public class InstanceCard extends CollapsiblePanel {
         } else {
             editDialog.requestFocus();
 
-            if (selectedTabIndex != null) {
-                editDialog.tabbedPane.setSelectedIndex(selectedTabIndex);
+            if (selectedSection != null) {
+                editDialog.selectSection(selectedSection);
             }
         }
 

@@ -17,16 +17,23 @@
  */
 package com.atlauncher.gui.dialogs.editinstancedialog;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 
-import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.Type;
 
 public class ModsSection extends DisableableModsSection {
     public ModsSection(EditDialog parent, ModManagement serverOrInstance) {
-        super(parent, serverOrInstance, Arrays.asList(serverOrInstance.getRoot().resolve("mods")),
-            Arrays.asList(Type.mods),
+        this(parent, serverOrInstance, serverOrInstance.getRoot());
+    }
+
+    private ModsSection(EditDialog parent, ModManagement serverOrInstance, Path root) {
+        super(parent, serverOrInstance,
+            Arrays.asList(root.resolve("mods"), root.resolve("coremods"), root.resolve("jarmods"),
+                root.resolve("disabledmods")),
+            Arrays.asList(Type.mods, Type.coremods, Type.jar, Type.mods, Type.forge, Type.mcpc, Type.dependency,
+                Type.ic2lib, Type.denlib),
             true);
     }
 }

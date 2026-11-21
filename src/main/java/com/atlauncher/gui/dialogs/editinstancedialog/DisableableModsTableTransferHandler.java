@@ -49,12 +49,15 @@ public class DisableableModsTableTransferHandler extends TransferHandler {
         List<File> files = new ArrayList<>();
         TableModel tableModel = table.getModel();
         for (int row : selectedRows) {
-            DisableableMod mod = (DisableableMod) tableModel.getValueAt(row, 0);
+            DisableableMod mod = (DisableableMod) tableModel.getValueAt(table.convertRowIndexToModel(row), 0);
             files.add(mod.getActualFile(instanceOrServer));
         }
         return new Transferable() {
             @Override
             public Object getTransferData(DataFlavor flavor) throws UnsupportedFlavorException, IOException {
+                if (!isDataFlavorSupported(flavor)) {
+                    throw new UnsupportedFlavorException(flavor);
+                }
                 return files;
             }
 
@@ -65,7 +68,7 @@ public class DisableableModsTableTransferHandler extends TransferHandler {
 
             @Override
             public boolean isDataFlavorSupported(DataFlavor flavor) {
-                return true;
+                return DataFlavor.javaFileListFlavor.equals(flavor);
             }
         };
     }

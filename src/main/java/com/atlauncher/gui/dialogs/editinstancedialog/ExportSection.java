@@ -18,6 +18,7 @@
 package com.atlauncher.gui.dialogs.editinstancedialog;
 
 import java.awt.BorderLayout;
+import java.awt.Window;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
@@ -69,7 +70,7 @@ public class ExportSection extends SectionPanel {
 
     final GridBagConstraints gbc = new GridBagConstraints();
 
-    public ExportSection(EditDialog parent, ModManagement instance) {
+    public ExportSection(Window parent, ModManagement instance) {
         super(parent, instance);
 
         setupComponents();
@@ -238,7 +239,96 @@ public class ExportSection extends SectionPanel {
         overridesPanel.setLayout(new BoxLayout(overridesPanel, BoxLayout.Y_AXIS));
         overridesPanel.setBorder(BorderFactory.createEmptyBorder(0, -3, 0, 0));
 
-        // get all files ignoring ATLauncher specific things as well as naughtys
+        JScrollPane overridesScrollPanel = new JScrollPane(overridesPanel, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+            JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED) {
+            {
+                this.getVerticalScrollBar().setUnitIncrement(8);
+            }
+        };
+        overridesScrollPanel.setPreferredSize(new Dimension(350, 200));
+
+        topPanel.add(overridesScrollPanel, gbc);
+
+        // bottom panel
+        bottomPanel.setLayout(new FlowLayout());
+
+        JButton exportButton = new JButton(GetText.tr("Export"));
+        exportButton.addActionListener(arg0 -> {
+            instance.scanMissingMods(parent);
+
+            final String exportName = name.getText();
+            final String exportVersion = version.getText();
+            final String exportAuthor = author.getText();
+            final String exportDirectory = saveTo.getText();
+            final InstanceExportFormat exportFormat = ((ComboItem<InstanceExportFormat>) format.getSelectedItem())
+                .getValue();
+            final List<String> exportOverrides = new ArrayList<>(overrides);
+
+            final ProgressDialog<Pair<Path, String>> dialog = new ProgressDialog<>(GetText.tr("Exporting Instance"), 0,
+                GetText.tr("Exporting Instance. Please wait..."), null, parent);
+
+            dialog.addThread(new Thread(() -> {
+                try {
+                    Pair<Path, String> exportResult = instance.export(exportName, exportVersion, exportAuthor,
+                        exportFormat, exportDirectory, exportOverrides);
+
+                    if (exportResult.left() != null) {
+                        instance.launcher.lastExportName = exportName;
+                        instance.launcher.lastExportVersion = exportVersion;
+                        instance.launcher.lastExportAuthor = exportAuthor;
+                        instance.launcher.lastExportSaveTo = exportDirectory;
+                        instance.save();
+                    }
+
+                    dialog.setReturnValue(exportResult);
+                } finally {
+                    dialog.close();
+                }
+            }));
+
+            dialog.start();
+            if (dialog.wasClosed) {
+                return;
+            }
+
+            // Show the permissions dialog on the EDT after the progress dialog has closed.
+            Pair<Path, String> exportResult = dialog.getReturnValue();
+            boolean exported = exportResult != null && exportResult.left() != null;
+            if (exported && exportResult.right() != null && !exportResult.right().isEmpty()) {
+                new ModrinthExportOverridesDialog(parent, exportResult.right()).setVisible(true);
+            }
+            resetOverrides();
+
+            if (exported) {
+                App.TOASTER.pop(GetText.tr("Exported Instance Successfully"));
+                if (exportFormat == InstanceExportFormat.CURSEFORGE_AND_MODRINTH) {
+                    OS.openFileExplorer(Paths.get(exportDirectory));
+                } else {
+                    OS.openFileExplorer(exportResult.left(), true);
+                }
+            } else {
+                App.TOASTER.popError(GetText.tr("Failed to export instance. Check the console for details"));
+            }
+        });
+
+        JButton resetButton = new JButton(GetText.tr("Reset"));
+        resetButton.addActionListener(arg0 -> {
+            resetOverrides();
+        });
+
+        bottomPanel.add(resetButton);
+        bottomPanel.add(exportButton);
+
+        add(topPanel, BorderLayout.CENTER);
+        add(bottomPanel, BorderLayout.SOUTH);
+    }
+
+    public void resetOverrides() {
+        Instance instance = (Instance) instanceOrServer;
+
+        overridesPanel.removeAll();
+        overrides.clear();
+
         File[] files = Optional.ofNullable(instance.getRoot().toFile()
             .listFiles(pathname -> !pathname.getName().equalsIgnoreCase("disabledmods")
                 && !pathname.getName().equalsIgnoreCase("instance.json")
@@ -265,6 +355,7 @@ public class ExportSection extends SectionPanel {
                 || filename.getName().equalsIgnoreCase("oresources")
                 || filename.getName().equalsIgnoreCase("resourcepacks")
                 || filename.getName().equalsIgnoreCase("shaderpacks")
+                || filename.getName().equalsIgnoreCase("datapacks")
                 || filename.getName().equalsIgnoreCase("resources")
                 || filename.getName().equalsIgnoreCase("scripts")) {
                 checkBox.setSelected(true);
@@ -273,116 +364,8 @@ public class ExportSection extends SectionPanel {
             overridesPanel.add(checkBox);
         }
 
-        JScrollPane overridesScrollPanel = new JScrollPane(overridesPanel, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
-            JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED) {
-            {
-                this.getVerticalScrollBar().setUnitIncrement(8);
-            }
-        };
-        overridesScrollPanel.setPreferredSize(new Dimension(350, 200));
-
-        topPanel.add(overridesScrollPanel, gbc);
-
-        // bottom panel
-        bottomPanel.setLayout(new FlowLayout());
-
-        JButton exportButton = new JButton(GetText.tr("Export"));
-        exportButton.addActionListener(arg0 -> {
-            instance.scanMissingMods(parent);
-
-            final ProgressDialog<Object> dialog = new ProgressDialog<>(GetText.tr("Exporting Instance"), 0,
-                GetText.tr("Exporting Instance. Please wait..."), null, parent);
-
-            dialog.addThread(new Thread(() -> {
-                InstanceExportFormat exportFormat = ((ComboItem<InstanceExportFormat>) format.getSelectedItem())
-                    .getValue();
-
-                Pair<Path, String> exportResult = instance.export(name.getText(), version.getText(),
-                    author.getText(),
-                    exportFormat, saveTo.getText(), overrides);
-
-                if (exportResult.left() != null) {
-                    instance.launcher.lastExportName = name.getText();
-                    instance.launcher.lastExportVersion = version.getText();
-                    instance.launcher.lastExportAuthor = author.getText();
-                    instance.launcher.lastExportSaveTo = saveTo.getText();
-                    instance.save();
-
-                    if ((exportFormat == InstanceExportFormat.MODRINTH
-                        || exportFormat == InstanceExportFormat.CURSEFORGE_AND_MODRINTH)
-                        && exportResult.right() != null && !exportResult.right().isEmpty()) {
-                        ModrinthExportOverridesDialog modrinthExportOverridesDialog = new ModrinthExportOverridesDialog(
-                            dialog, exportResult.right());
-                        modrinthExportOverridesDialog.setVisible(true);
-                    }
-
-                    App.TOASTER.pop(GetText.tr("Exported Instance Successfully"));
-                    if (exportFormat == InstanceExportFormat.CURSEFORGE_AND_MODRINTH) {
-                        OS.openFileExplorer(Paths.get(saveTo.getText()));
-                    } else {
-                        OS.openFileExplorer(exportResult.left(), true);
-                    }
-                } else {
-                    App.TOASTER.popError(GetText.tr("Failed to export instance. Check the console for details"));
-                }
-                dialog.close();
-            }));
-
-            dialog.start();
-            resetOverrides();
-        });
-
-        JButton resetButton = new JButton(GetText.tr("Reset"));
-        resetButton.addActionListener(arg0 -> {
-            resetOverrides();
-        });
-
-        bottomPanel.add(resetButton);
-        bottomPanel.add(exportButton);
-
-        add(topPanel, BorderLayout.CENTER);
-        add(bottomPanel, BorderLayout.SOUTH);
-    }
-
-    public void resetOverrides() {
-        Instance instance = (Instance) instanceOrServer;
-
-        overridesPanel.removeAll();
-
-        // get all files ignoring ATLauncher specific things as well as naughtys
-        File[] files = instance.getRoot().toFile()
-            .listFiles(pathname -> !pathname.getName().equalsIgnoreCase("disabledmods")
-                && !pathname.getName().equalsIgnoreCase("instance.json")
-                && !pathname.getName().equalsIgnoreCase(".fabric")
-                && !pathname.getName().equalsIgnoreCase(".quilt"));
-
-        for (File filename : files) {
-            // skip any folders with no files inside
-            if (filename.isDirectory() && filename.listFiles().length == 0) {
-                continue;
-            }
-
-            JCheckBox checkBox = new JCheckBox(filename.getName());
-
-            checkBox.addItemListener(e -> {
-                if (checkBox.isSelected()) {
-                    overrides.add(checkBox.getText());
-                } else {
-                    overrides.remove(checkBox.getText());
-                }
-            });
-
-            if (filename.getName().equalsIgnoreCase("config") || filename.getName().equalsIgnoreCase("mods")
-                || filename.getName().equalsIgnoreCase("oresources")
-                || filename.getName().equalsIgnoreCase("resourcepacks")
-                || filename.getName().equalsIgnoreCase("shaderpacks")
-                || filename.getName().equalsIgnoreCase("resources")
-                || filename.getName().equalsIgnoreCase("scripts")) {
-                checkBox.setSelected(true);
-            }
-
-            overridesPanel.add(checkBox);
-        }
+        overridesPanel.revalidate();
+        overridesPanel.repaint();
     }
 
     @Override
