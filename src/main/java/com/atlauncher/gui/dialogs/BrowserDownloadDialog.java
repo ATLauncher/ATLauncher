@@ -28,10 +28,10 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -41,6 +41,7 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.JTextPane;
+import javax.swing.SwingUtilities;
 
 import org.mini2Dx.gettext.GetText;
 
@@ -59,9 +60,9 @@ import com.atlauncher.utils.Utils;
 
 public final class BrowserDownloadDialog extends JDialog {
     private final List<Mod> browserDownloadMods;
-    public final List<Mod> modsDownloaded = new ArrayList<>();
+    public final List<Mod> modsDownloaded = new CopyOnWriteArrayList<>();
 
-    private final Timer timer = new Timer();
+    private final Timer timer = new Timer(true);
 
     private final JPanel topPanel = new JPanel(new BorderLayout());
     private final JPanel mainPanel = new JPanel();
@@ -76,10 +77,16 @@ public final class BrowserDownloadDialog extends JDialog {
     private final Path downloadPath = FileSystem.getUserDownloadsPath();
 
     public boolean success = false;
+    private final boolean replacingFiles;
 
     public BrowserDownloadDialog(Window parent, List<Mod> browserDownloadMods) {
+        this(parent, browserDownloadMods, false);
+    }
+
+    public BrowserDownloadDialog(Window parent, List<Mod> browserDownloadMods, boolean replacingFiles) {
         super(parent, GetText.tr("Browser Download Mods"), ModalityType.DOCUMENT_MODAL);
         this.browserDownloadMods = browserDownloadMods;
+        this.replacingFiles = replacingFiles;
 
         this.setPreferredSize(new Dimension(680, 600));
         this.setMinimumSize(new Dimension(680, 600));
@@ -96,12 +103,6 @@ public final class BrowserDownloadDialog extends JDialog {
 
         setupComponents();
 
-        setupFileWatching();
-
-        this.setLocationRelativeTo(parent);
-        this.setVisible(true);
-
-        setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent arg0) {
@@ -109,6 +110,9 @@ public final class BrowserDownloadDialog extends JDialog {
                 timer.purge();
             }
         });
+        setupFileWatching();
+        setLocationRelativeTo(parent);
+        setVisible(true);
     }
 
     private void setupFileWatching() {
@@ -211,14 +215,24 @@ public final class BrowserDownloadDialog extends JDialog {
             }
         }
 
-        if (modsDownloaded.size() == browserDownloadMods.size()) {
-            close();
-        }
-
-        if (allowReload && reloadMainPanel) {
-            setupMainPanel();
-            revalidate();
-            repaint();
+        boolean complete = modsDownloaded.size() == browserDownloadMods.size();
+        if (!allowReload) {
+            if (complete) {
+                close();
+            }
+        } else if (complete || reloadMainPanel) {
+            SwingUtilities.invokeLater(() -> {
+                if (!isDisplayable()) {
+                    return;
+                }
+                if (complete) {
+                    close();
+                } else {
+                    setupMainPanel();
+                    revalidate();
+                    repaint();
+                }
+            });
         }
     }
 
@@ -235,7 +249,11 @@ public final class BrowserDownloadDialog extends JDialog {
         JTextPane explanationPane = new JTextPane();
         explanationPane.setContentType("text/html");
         explanationPane.setText(new HTMLBuilder().text(
-                GetText.tr(
+                replacingFiles
+                    ? GetText.tr(
+                        "Download the files below using your browser. Save the files to <b>{0}</b> so the launcher can install them.",
+                        downloadPath.toAbsolutePath().toString())
+                    : GetText.tr(
                         "In order to continue downloading this modpack, you must manually download the following mods.<br/>Simply click the Open button to open them in your browser, or alternatively you can copy the url to your clipboard to open in another browser.<br/><br/>Please download all files to <b>{0}</b> in order for the launcher to detect them.",
                         downloadPath.toAbsolutePath().toString()))
                 .center().build());
@@ -267,7 +285,10 @@ public final class BrowserDownloadDialog extends JDialog {
 
         skipRemainingButton.addActionListener(l -> {
             int ret = DialogManager.yesNoDialog().setTitle(GetText.tr("Are You Sure?"))
-                    .setContent(new HTMLBuilder().center().text(GetText.tr(
+                    .setParent(this)
+                    .setContent(new HTMLBuilder().center().text(replacingFiles
+                        ? GetText.tr("The currently installed files will be kept for any skipped downloads.")
+                        : GetText.tr(
                             "Skipping the remaining downloads may cause issues launching the modpack.<br/><br/>Are you sure you want to do this?"))
                             .build())
                     .setType(DialogManager.WARNING).show();

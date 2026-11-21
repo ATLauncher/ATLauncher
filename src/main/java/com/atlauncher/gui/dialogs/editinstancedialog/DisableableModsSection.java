@@ -39,13 +39,15 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
-import java.util.List;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -83,14 +85,20 @@ import com.atlauncher.data.DisableableMod;
 import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.Type;
+import com.atlauncher.data.curseforge.CurseForgeFile;
+import com.atlauncher.data.curseforge.CurseForgeProject;
+import com.atlauncher.data.modrinth.ModrinthProject;
+import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.dbus.DBusUtils;
 import com.atlauncher.gui.dialogs.AddModsDialog;
+import com.atlauncher.gui.dialogs.ProgressDialog;
 import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.network.Analytics;
 import com.atlauncher.network.analytics.AnalyticsEvent;
 import com.atlauncher.utils.FileUtils;
 import com.atlauncher.utils.OS;
+import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.Utils;
 import com.formdev.flatlaf.icons.FlatSearchIcon;
 
@@ -116,6 +124,7 @@ public class DisableableModsSection extends SectionPanel {
     private final SideBarButton addFileSideBarButton = new SideBarButton(GetText.tr("Add File"));
     private final SideBarButton checkForUpdatesSideBarButton = new SideBarButton(GetText.tr("Check For Updates"));
     private final SideBarButton reinstallSideBarButton = new SideBarButton(GetText.tr("Reinstall"));
+    private final SideBarButton refreshMetadataSideBarButton = new SideBarButton(GetText.tr("Refresh Metadata"));
     private final SideBarButton enableSideBarButton = new SideBarButton(GetText.tr("Enable"));
     private final SideBarButton disableSideBarButton = new SideBarButton(GetText.tr("Disable"));
     private final SideBarButton deleteSideBarButton = new SideBarButton(GetText.tr("Delete"));
@@ -431,6 +440,9 @@ public class DisableableModsSection extends SectionPanel {
             }
         });
 
+        refreshMetadataSideBarButton.addActionListener(e -> refreshMetadata(Arrays.stream(table.getSelectedRows())
+            .map(table::convertRowIndexToModel).toArray()));
+
         enableSideBarButton.setEnabled(false);
         enableSideBarButton.addActionListener(new ActionListener() {
             @Override
@@ -485,6 +497,7 @@ public class DisableableModsSection extends SectionPanel {
         sideBar.addSeparator();
         sideBar.add(checkForUpdatesSideBarButton);
         sideBar.add(reinstallSideBarButton);
+        sideBar.add(refreshMetadataSideBarButton);
         sideBar.addSeparator();
         sideBar.add(enableSideBarButton);
         sideBar.add(disableSideBarButton);
@@ -677,6 +690,73 @@ public class DisableableModsSection extends SectionPanel {
         ignoreTableEvents = false;
     }
 
+    private void refreshMetadata(int[] rows) {
+        List<DisableableMod> selected = Arrays.stream(rows)
+            .mapToObj(row -> (DisableableMod) tableModel.getValueAt(row, 0)).collect(Collectors.toList());
+        if (selected.isEmpty()) {
+            return;
+        }
+
+        ProgressDialog<Runnable> dialog = new ProgressDialog<>(GetText.tr("Refreshing Metadata"), 0,
+            GetText.tr("Refreshing Metadata"), parent);
+        dialog.addThread(new Thread(() -> {
+            try {
+                ModMetadataLookup lookup = new ModMetadataLookup(instanceOrServer, selected);
+                Map<DisableableMod, Map<String, String>> archives = lookup.readArchives();
+                Map<DisableableMod, Pair<CurseForgeProject, CurseForgeFile>> curseForge =
+                    App.settings.dontCheckModsOnCurseForge ? Collections.emptyMap() : lookup.findOnCurseForge();
+                Map<DisableableMod, Pair<ModrinthProject, ModrinthVersion>> modrinth =
+                    App.settings.dontCheckModsOnModrinth ? Collections.emptyMap() : lookup.findOnModrinth();
+
+                dialog.setReturnValue(() -> {
+                    archives.forEach((mod, metadata) -> mod.internalModMetadata = metadata);
+                    curseForge.forEach((mod, match) -> {
+                        CurseForgeProject project = match.left();
+                        if (project.status == 4) {
+                            mod.curseForgeProject = project;
+                            mod.curseForgeProjectId = project.id;
+                            mod.curseForgeFile = match.right();
+                            mod.curseForgeFileId = match.right().id;
+                            mod.name = project.name;
+                            mod.version = match.right().displayName;
+                            mod.description = project.summary;
+                        } else if (Objects.equals(mod.curseForgeProjectId, project.id)) {
+                            mod.curseForgeProject = null;
+                            mod.curseForgeProjectId = null;
+                            mod.curseForgeFile = null;
+                            mod.curseForgeFileId = null;
+                            if (mod.modrinthProject == null) {
+                                mod.name = mod.file;
+                                mod.version = GetText.tr("Unknown");
+                                mod.description = null;
+                            }
+                        }
+                    });
+                    modrinth.forEach((mod, match) -> {
+                        mod.modrinthProject = match.left();
+                        mod.modrinthVersion = match.right();
+                        mod.dontScanOnModrinth = false;
+                        mod.name = match.left().title;
+                        mod.version = match.right().name;
+                        mod.description = match.left().description;
+                    });
+                });
+            } catch (RuntimeException e) {
+                LogManager.logStackTrace("Failed to refresh mod metadata", e);
+            } finally {
+                dialog.close();
+            }
+        }, "Mod metadata refresh"));
+        dialog.start();
+
+        if (!dialog.wasClosed && dialog.getReturnValue() != null) {
+            dialog.getReturnValue().run();
+            instanceOrServer.save();
+            reloadRows(rows);
+            sorter.sort();
+        }
+    }
+
     private void checkForUpdates(int[] rows) {
         List<DisableableMod> mods = Arrays.stream(rows).boxed().map(row -> {
             return (DisableableMod) tableModel.getValueAt(row, 0);
@@ -685,7 +765,7 @@ public class DisableableModsSection extends SectionPanel {
         new CheckForUpdatesDialog(this.parent, this.instanceOrServer, mods, false,
             (Map<DisableableMod, DisableableMod> updatedMods) -> {
                 saveAndReloadAfterUpdatingMods(rows, updatedMods);
-            });
+            }).setVisible(true);
     }
 
     public void reinstallAllMods() {
@@ -701,7 +781,7 @@ public class DisableableModsSection extends SectionPanel {
         new CheckForUpdatesDialog(this.parent, this.instanceOrServer, mods, true,
             (Map<DisableableMod, DisableableMod> updatedMods) -> {
                 saveAndReloadAfterUpdatingMods(rows.stream().mapToInt(Integer::intValue).toArray(), updatedMods);
-            });
+            }).setVisible(true);
     }
 
     private void reinstallMods(int[] rows) {
@@ -712,7 +792,7 @@ public class DisableableModsSection extends SectionPanel {
         new CheckForUpdatesDialog(this.parent, this.instanceOrServer, mods, true,
             (Map<DisableableMod, DisableableMod> updatedMods) -> {
                 saveAndReloadAfterUpdatingMods(rows, updatedMods);
-            });
+            }).setVisible(true);
     }
 
     private void saveAndReloadAfterUpdatingMods(int[] rows, Map<DisableableMod, DisableableMod> updatedMods) {
@@ -724,8 +804,6 @@ public class DisableableModsSection extends SectionPanel {
                 continue;
             }
 
-            // update the mods list
-            instanceOrServer.getMods().remove(oldMod);
             instanceOrServer.getMods().add(newMod);
 
             // then update the tables Mod to be correct
@@ -935,6 +1013,7 @@ public class DisableableModsSection extends SectionPanel {
 
         checkForUpdatesSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
         reinstallSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
+        refreshMetadataSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
         enableSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
         disableSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
         deleteSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);

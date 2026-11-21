@@ -3758,48 +3758,4 @@ public class Instance extends MinecraftVersion implements ModManagement {
         return newMod;
     }
 
-    @Override
-    public DisableableMod reinstallModFromCurseForge(DisableableMod mod, CurseForgeProject project,
-        CurseForgeFile version, OkHttpClient progressClient) {
-        String modFileNameInSystem = mod.disabled ? version.fileName + ".disabled" : version.fileName;
-
-        Path downloadLocation = FileSystem.DOWNLOADS.resolve(version.fileName);
-        Path oldLocation = mod.getActualFile(this).toPath();
-        Path finalLocation = mod.getFile((ModManagement) this).toPath().resolveSibling(modFileNameInSystem);
-
-        Optional<CurseForgeFileHash> md5Hash = version.hashes.stream().filter(h -> h.isMd5())
-            .findFirst();
-        Optional<CurseForgeFileHash> sha1Hash = version.hashes.stream().filter(h -> h.isSha1())
-            .findFirst();
-
-        if (version.downloadUrl == null) {
-            LogManager.warn("Failed to download " + version.fileName + " as there is no downloadUrl");
-            return null;
-        }
-
-        com.atlauncher.network.Download download = com.atlauncher.network.Download.build().setUrl(version.downloadUrl)
-            .downloadTo(downloadLocation).size(version.fileLength)
-            .withHttpClient(progressClient);
-
-        if (md5Hash.isPresent()) {
-            download = download.hash(md5Hash.get().value);
-        } else if (sha1Hash.isPresent()) {
-            download = download.hash(sha1Hash.get().value);
-        }
-
-        if (!DisableableMod.installReplacement(download, downloadLocation, oldLocation, finalLocation)) {
-            return null;
-        }
-
-        // create the new mod
-        DisableableMod newMod = new DisableableMod(project.name, version.displayName, true, version.fileName,
-            mod.type, null, project.summary, mod.disabled, mod.userAdded, true, false, project, version);
-        newMod.path = mod.path;
-        newMod.userChanged = true;
-
-        // scan the internal mod metadata
-        newMod.scanInternalModMetadata(finalLocation);
-
-        return newMod;
-    }
 }

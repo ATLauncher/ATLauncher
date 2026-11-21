@@ -27,7 +27,9 @@ import java.awt.event.WindowEvent;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -56,21 +58,20 @@ import com.atlauncher.data.DisableableMod;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.ModPlatform;
 import com.atlauncher.data.curseforge.CurseForgeFile;
-import com.atlauncher.data.curseforge.CurseForgeFingerprint;
 import com.atlauncher.data.curseforge.CurseForgeProject;
 import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthVersion;
+import com.atlauncher.data.json.DownloadType;
+import com.atlauncher.data.json.Mod;
 import com.atlauncher.gui.card.ModUpdatesChooserCard;
 import com.atlauncher.gui.components.JLabelWithHover;
+import com.atlauncher.gui.dialogs.BrowserDownloadDialog;
 import com.atlauncher.gui.layouts.WrapLayout;
 import com.atlauncher.gui.panels.CenteredTextPanel;
 import com.atlauncher.gui.panels.LoadingPanel;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.network.Analytics;
 import com.atlauncher.utils.ComboItem;
-import com.atlauncher.utils.CurseForgeApi;
-import com.atlauncher.utils.Hashing;
-import com.atlauncher.utils.ModrinthApi;
 import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.Utils;
 
@@ -81,9 +82,12 @@ public class CheckForUpdatesDialog extends JDialog {
     private final ModManagement instanceOrServer;
     private final List<DisableableMod> mods;
     private final List<ModUpdatesChooserCard> modUpdateCards = new ArrayList<>();
-    public final Map<DisableableMod, DisableableMod> updatedMods = Collections.synchronizedMap(new HashMap<>());
+    private final Map<DisableableMod, DisableableMod> updatedMods = Collections.synchronizedMap(new HashMap<>());
 
     private boolean checking = false;
+    private boolean installing = false;
+    private int installedCount = 0;
+    private volatile boolean installCancelled = false;
     private final boolean reinstalling;
     private final ModUpdatesComplete modUpdatesCompleteRunnable;
 
@@ -110,7 +114,7 @@ public class CheckForUpdatesDialog extends JDialog {
         setLayout(new BorderLayout());
         setResizable(true);
         setTitle(GetText.tr("Checking For Updates"));
-        setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent arg0) {
@@ -126,10 +130,16 @@ public class CheckForUpdatesDialog extends JDialog {
         checkForUpdates();
 
         setLocationRelativeTo(parent);
-        setVisible(true);
     }
 
     private void close() {
+        if (installing) {
+            installCancelled = true;
+            closeButton.setEnabled(false);
+            executorService.shutdownNow();
+            return;
+        }
+
         if (executorService != null && !executorService.isShutdown()) {
             executorService.shutdownNow();
         }
@@ -187,120 +197,190 @@ public class CheckForUpdatesDialog extends JDialog {
 
         updateButton.setText(reinstalling ? GetText.tr("Reinstall") : GetText.tr("Update"));
         updateButton.setEnabled(false);
-        updateButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                new Thread(() -> {
-                    List<Pair<DisableableMod, Pair<Object, Object>>> modsUpdating = modUpdateCards.parallelStream()
-                        .filter(modUpdateCard -> {
-                            if (modUpdateCard.isCurseForgeMod()) {
-                                CurseForgeFile currentVersion = (CurseForgeFile) modUpdateCard.getCurrentVersion();
-                                CurseForgeFile updateVersion = (CurseForgeFile) modUpdateCard
-                                    .getVersionUpdatingTo();
-
-                                return modUpdateCard.isUpdating() && (reinstalling || currentVersion.id != updateVersion.id);
-                            } else if (modUpdateCard.isModrinthMod()) {
-                                ModrinthVersion currentVersion = (ModrinthVersion) modUpdateCard
-                                    .getCurrentVersion();
-                                ModrinthVersion updateVersion = (ModrinthVersion) modUpdateCard
-                                    .getVersionUpdatingTo();
-
-                                return modUpdateCard.isUpdating() && (reinstalling || !currentVersion.id.equals(updateVersion.id));
-                            }
-
-                            return false;
-                        }).map(modUpdateCard -> {
-                            return new Pair<>(modUpdateCard.mod,
-                                new Pair<>(modUpdateCard.getModProject(),
-                                    modUpdateCard.getVersionUpdatingTo()));
-                        }).collect(Collectors.toList());
-
-                    // update all mods
-                    long totalBytes = modsUpdating.stream().mapToLong(mod -> {
-                        if (mod.right().left() instanceof CurseForgeProject) {
-                            CurseForgeFile updateVersion = (CurseForgeFile) mod.right().right();
-
-                            // these are downloaded externally so not included in the total bytes
-                            if (updateVersion.downloadUrl == null) {
-                                return 0;
-                            }
-
-                            return (long) updateVersion.fileLength;
-                        } else if (mod.right().left() instanceof ModrinthProject) {
-                            ModrinthVersion updateVersion = (ModrinthVersion) mod.right().right();
-
-                            return updateVersion.getPrimaryFile().size == null ? 0 : updateVersion.getPrimaryFile().size;
-                        }
-
-                        return 0;
-                    }).sum();
-
-                    // load in panel to show update happening
-                    String text = modsUpdating.size() == 1 ? GetText.tr("Downloading 1 Mod")
-                        : GetText.tr("Downloading {0} Mods", modsUpdating.size());
-                    LoadingPanel loadingPanel = new LoadingPanel(text);
-                    loadingPanel.setTotalBytes(totalBytes);
-                    OkHttpClient progressClient = Network.createProgressClient(loadingPanel);
-                    SwingUtilities.invokeLater(() -> {
-                        platformComboBox.setEnabled(false);
-                        updateButton.setEnabled(false);
-                        closeButton.setText(GetText.tr("Cancel"));
-                        addLoadingPanel(loadingPanel, text);
-                    });
-
-                    executorService = Executors.newFixedThreadPool(10);
-                    for (Pair<DisableableMod, Pair<Object, Object>> mod : modsUpdating) {
-                        executorService.execute(() -> {
-                            DisableableMod newMod = null;
-
-                            if (mod.right().left() instanceof CurseForgeProject) {
-                                CurseForgeProject project = (CurseForgeProject) mod.right().left();
-                                CurseForgeFile updateVersion = (CurseForgeFile) mod.right().right();
-
-                                newMod = instanceOrServer.reinstallModFromCurseForge(mod.left(), project, updateVersion,
-                                    progressClient);
-                            } else if (mod.right().left() instanceof ModrinthProject) {
-                                ModrinthProject project = (ModrinthProject) mod.right().left();
-                                ModrinthVersion updateVersion = (ModrinthVersion) mod.right().right();
-
-                                newMod = instanceOrServer.reinstallModFromModrinth(mod.left(),
-                                    project, updateVersion, progressClient);
-                            }
-
-                            if (newMod != null) {
-                                updatedMods.put(mod.left(), newMod);
-                            }
-                        });
-                    }
-                    executorService.shutdown();
-
-                    try {
-                        if (!executorService.awaitTermination(5, TimeUnit.MINUTES)) {
-                            executorService.shutdownNow();
-                        }
-                    } catch (InterruptedException ex) {
-                        executorService.shutdownNow();
-                        Thread.currentThread().interrupt();
-                    }
-
-                    // process complete, only show close button and disable everything else
-                    SwingUtilities.invokeLater(() -> {
-                        String toasterText = reinstalling
-                            ? GetText.tr("{0} Mods Have Been Reinstalled", updatedMods.size())
-                            : GetText.tr("{0} Mods Have Been Updated", updatedMods.size());
-                        Toaster.instance().pop(toasterText);
-                        modUpdatesCompleteRunnable.modsInstalled(updatedMods);
-                        close();
-                    });
-                }).start();
-            }
-        });
+        updateButton.addActionListener(e -> installSelectedMods());
         bottomPanel.add(updateButton);
         bottomPanel.add(Box.createHorizontalGlue());
 
         add(bottomPanel, BorderLayout.SOUTH);
 
         add(mainPanel, BorderLayout.CENTER);
+    }
+
+    private void installSelectedMods() {
+        List<Pair<DisableableMod, Pair<Object, Object>>> selected = modUpdateCards.stream()
+            .filter(ModUpdatesChooserCard::isUpdating)
+            .filter(this::isVersionChanging)
+            .map(card -> new Pair<>(card.mod, new Pair<>(card.getModProject(), card.getVersionUpdatingTo())))
+            .collect(Collectors.toList());
+        installMods(selected);
+    }
+
+    void installMods(List<Pair<DisableableMod, Pair<Object, Object>>> selected) {
+        if (selected.isEmpty() || installing) {
+            return;
+        }
+
+        List<Pair<DisableableMod, Pair<Object, Object>>> automatic = new ArrayList<>();
+        List<Pair<DisableableMod, Pair<Object, Object>>> manual = new ArrayList<>();
+        for (Pair<DisableableMod, Pair<Object, Object>> mod : selected) {
+            if (mod.right().right() instanceof CurseForgeFile
+                && ((CurseForgeFile) mod.right().right()).downloadUrl == null) {
+                manual.add(mod);
+            } else {
+                automatic.add(mod);
+            }
+        }
+
+        installing = true;
+        platformComboBox.setEnabled(false);
+        updateButton.setEnabled(false);
+        closeButton.setText(GetText.tr("Cancel"));
+
+        String text = automatic.size() == 1 ? GetText.tr("Downloading 1 Mod")
+            : GetText.tr("Downloading {0} Mods", automatic.size());
+        LoadingPanel loadingPanel = new LoadingPanel(text);
+        long totalBytes = automatic.stream().mapToLong(mod -> {
+            Object version = mod.right().right();
+            if (version instanceof CurseForgeFile) {
+                return ((CurseForgeFile) version).fileLength;
+            }
+            Long size = ((ModrinthVersion) version).getPrimaryFile().size;
+            return size == null ? 0 : size;
+        }).sum();
+        loadingPanel.setTotalBytes(totalBytes);
+        addLoadingPanel(loadingPanel, text);
+        OkHttpClient progressClient = Network.createProgressClient(loadingPanel);
+
+        ExecutorService downloads = Executors.newFixedThreadPool(10);
+        executorService = downloads;
+        automatic.forEach(mod -> downloads.execute(() -> installMod(mod, progressClient)));
+        downloads.shutdown();
+        new Thread(() -> {
+            try {
+                while (!downloads.awaitTermination(1, TimeUnit.MINUTES)) {
+                    // The browser stage must wait for every automatic download.
+                }
+            } catch (InterruptedException e) {
+                downloads.shutdownNow();
+                Thread.currentThread().interrupt();
+                installCancelled = true;
+            }
+            SwingUtilities.invokeLater(() -> {
+                try {
+                    installBrowserDownloads(manual, progressClient);
+                } catch (RuntimeException e) {
+                    LogManager.logStackTrace("Failed to prepare browser downloads", e);
+                    if (installing) {
+                        finishInstallation();
+                    }
+                }
+            });
+        }, "Mod downloads").start();
+    }
+
+    private boolean isVersionChanging(ModUpdatesChooserCard card) {
+        if (reinstalling) {
+            return true;
+        }
+        if (card.isCurseForgeMod()) {
+            return ((CurseForgeFile) card.getCurrentVersion()).id
+                != ((CurseForgeFile) card.getVersionUpdatingTo()).id;
+        }
+        return !((ModrinthVersion) card.getCurrentVersion()).id
+            .equals(((ModrinthVersion) card.getVersionUpdatingTo()).id);
+    }
+
+    private void installBrowserDownloads(List<Pair<DisableableMod, Pair<Object, Object>>> manual,
+        OkHttpClient progressClient) {
+        if (installCancelled || manual.isEmpty()) {
+            finishInstallation();
+            return;
+        }
+
+        // Commit the automatic results before the user can stop the browser stage.
+        saveInstalledMods();
+        Map<Integer, Mod> browserDownloads = new LinkedHashMap<>();
+        for (Pair<DisableableMod, Pair<Object, Object>> mod : manual) {
+            CurseForgeProject project = (CurseForgeProject) mod.right().left();
+            CurseForgeFile file = (CurseForgeFile) mod.right().right();
+            browserDownloads.computeIfAbsent(file.id, id -> {
+                Mod browserDownload = file.convertToMod(project);
+                browserDownload.download = DownloadType.browser;
+                browserDownload.url = project.getBrowserDownloadUrl(file);
+                return browserDownload;
+            });
+        }
+
+        addLoadingPanel(GetText.tr("Downloading Browser Mods"));
+        BrowserDownloadDialog dialog = new BrowserDownloadDialog(this, new ArrayList<>(browserDownloads.values()), true);
+        if (!dialog.success) {
+            finishInstallation();
+            return;
+        }
+
+        Set<Integer> downloadedFiles = dialog.modsDownloaded.stream().map(mod -> mod.curseForgeFileId)
+            .collect(Collectors.toSet());
+
+        // Install each verified file, even if the user skipped the remaining downloads.
+        addLoadingPanel(GetText.tr("Installing Mods"));
+        new Thread(() -> {
+            try {
+                for (Pair<DisableableMod, Pair<Object, Object>> mod : manual) {
+                    if (installCancelled) {
+                        break;
+                    }
+                    CurseForgeFile file = (CurseForgeFile) mod.right().right();
+                    if (downloadedFiles.contains(file.id)) {
+                        installMod(mod, progressClient);
+                    }
+                }
+            } finally {
+                SwingUtilities.invokeLater(this::finishInstallation);
+            }
+        }, "Browser mod installation").start();
+    }
+
+    private void installMod(Pair<DisableableMod, Pair<Object, Object>> mod, OkHttpClient progressClient) {
+        if (installCancelled) {
+            return;
+        }
+        try {
+            Object project = mod.right().left();
+            Object version = mod.right().right();
+            DisableableMod replacement = project instanceof CurseForgeProject
+                ? instanceOrServer.reinstallModFromCurseForge(mod.left(), (CurseForgeProject) project,
+                    (CurseForgeFile) version, progressClient)
+                : instanceOrServer.reinstallModFromModrinth(mod.left(), (ModrinthProject) project,
+                    (ModrinthVersion) version, progressClient);
+            if (replacement != null) {
+                updatedMods.put(mod.left(), replacement);
+            }
+        } catch (RuntimeException e) {
+            LogManager.logStackTrace("Failed to install " + mod.left().getName(), e);
+        }
+    }
+
+    private void saveInstalledMods() {
+        if (!updatedMods.isEmpty()) {
+            modUpdatesCompleteRunnable.modsInstalled(updatedMods);
+            installedCount += updatedMods.size();
+            updatedMods.clear();
+        }
+    }
+
+    private void finishInstallation() {
+        try {
+            saveInstalledMods();
+            if (installedCount > 0) {
+                String text = reinstalling
+                    ? GetText.tr("{0} Mods Have Been Reinstalled", installedCount)
+                    : GetText.tr("{0} Mods Have Been Updated", installedCount);
+                Toaster.instance().pop(text);
+            }
+        } finally {
+            installing = false;
+            close();
+        }
     }
 
     private void addLoadingPanel(String text) {
@@ -455,117 +535,34 @@ public class CheckForUpdatesDialog extends JDialog {
     private void checkForUpdatesOnModrinth(List<DisableableMod> mods,
         Map<DisableableMod, Pair<Object, Object>> modUpdates,
         List<DisableableMod> modsCheckedForUpdates) {
-        Map<DisableableMod, String> sha1Hashes = new HashMap<>();
-        mods.stream()
-            .filter(dm -> dm.getActualFile(instanceOrServer) != null).forEach(dm -> {
-                try {
-                    sha1Hashes.put(dm, Hashing
-                        .sha1(dm.getActualFile(instanceOrServer).toPath()).toString());
-                } catch (Throwable t) {
-                    LogManager.logStackTrace(t);
-                }
-            });
-
-        Map<String, ModrinthVersion> installedVersions = ModrinthApi.getVersionsFromSha1Hashes(
-            sha1Hashes.values().toArray(new String[0]));
-        if (installedVersions == null || installedVersions.isEmpty()) {
-            return;
-        }
-
-        List<DisableableMod> modsWithVersions = mods.stream()
-            .filter(mod -> installedVersions.containsKey(sha1Hashes.get(mod)))
-            .collect(Collectors.toList());
-        if (modsWithVersions.isEmpty()) {
-            return;
-        }
-
-        Map<String, ModrinthProject> projectIdsToProjects = ModrinthApi.getProjectsAsMap(
-            modsWithVersions.stream().map(mod -> installedVersions.get(sha1Hashes.get(mod)).projectId)
-                .distinct().toArray(String[]::new));
-        if (projectIdsToProjects == null) {
-            return;
-        }
-
-        modsWithVersions.forEach(dm -> {
-            ModrinthVersion installedVersion = installedVersions.get(sha1Hashes.get(dm));
-            ModrinthProject project = projectIdsToProjects.get(installedVersion.projectId);
-            if (project == null) {
-                return;
-            }
-            modsCheckedForUpdates.add(dm);
+        new ModMetadataLookup(instanceOrServer, mods).findOnModrinth().forEach((mod, match) -> {
+            modsCheckedForUpdates.add(mod);
             executorService.execute(() -> {
-                dm.modrinthVersion = installedVersion;
-                Pair<Boolean, Pair<Object, Object>> update = dm.checkForUpdateOnModrinth(instanceOrServer,
-                    project, reinstalling);
-
+                mod.modrinthVersion = match.right();
+                Pair<Boolean, Pair<Object, Object>> update =
+                    mod.checkForUpdateOnModrinth(instanceOrServer, match.left(), reinstalling);
                 if (update.left()) {
-                    modUpdates.put(dm, update.right());
+                    modUpdates.put(mod, update.right());
                 }
             });
         });
     }
 
-    // Request heirachy:
-    // 1. Match files to CurseForge files by hash - /v1/fingerprints/432
-    // 2. Get all projects that were found by their file hash - /v1/mods
-    // 3. In parallel get all files for those projects and filter loader/mc version - /v1/mods/???/files
     private void checkForUpdatesOnCurseForge(List<DisableableMod> mods,
         Map<DisableableMod, Pair<Object, Object>> modUpdates,
         List<DisableableMod> modsCheckedForUpdates) {
-        Map<Long, DisableableMod> murmurHashes = new HashMap<>();
-
-        mods.stream()
-            .forEach(dm -> {
-                try {
-                    long hash = Hashing.murmur(dm.getActualFile(instanceOrServer).toPath());
-                    murmurHashes.put(hash, dm);
-                } catch (Throwable t) {
-                    LogManager.logStackTrace(t);
+        new ModMetadataLookup(instanceOrServer, mods).findOnCurseForge().forEach((mod, match) -> {
+            modsCheckedForUpdates.add(mod);
+            executorService.execute(() -> {
+                mod.curseForgeProjectId = match.left().id;
+                mod.curseForgeFileId = match.right().id;
+                mod.curseForgeFile = match.right();
+                Pair<Boolean, Pair<Object, Object>> update =
+                    mod.checkforUpdateOnCurseForge(instanceOrServer, match.left(), reinstalling);
+                if (update.left()) {
+                    modUpdates.put(mod, update.right());
                 }
             });
-
-        if (murmurHashes.size() != 0) {
-            CurseForgeFingerprint fingerprintResponse = CurseForgeApi
-                .checkFingerprints(murmurHashes.keySet().stream().toArray(Long[]::new));
-
-            if (fingerprintResponse != null && fingerprintResponse.exactMatches != null) {
-                int[] projectIdsFound = fingerprintResponse.exactMatches.stream().mapToInt(em -> em.id)
-                    .toArray();
-
-                if (projectIdsFound.length != 0) {
-                    Map<Integer, CurseForgeProject> foundProjects = CurseForgeApi
-                        .getProjectsAsMap(projectIdsFound);
-
-                    if (foundProjects != null) {
-                        fingerprintResponse.exactMatches.stream()
-                            .filter(em -> em != null && em.file != null
-                                && murmurHashes.containsKey(em.file.packageFingerprint))
-                            .forEach(foundMod -> {
-                                DisableableMod dm = murmurHashes
-                                    .get(foundMod.file.packageFingerprint);
-
-                                CurseForgeProject curseForgeProject = foundProjects
-                                    .get(foundMod.id);
-
-                                if (curseForgeProject != null) {
-                                    modsCheckedForUpdates.add(dm);
-                                    executorService.execute(() -> {
-                                        dm.curseForgeProjectId = curseForgeProject.id;
-                                        dm.curseForgeFileId = foundMod.file.id;
-                                        dm.curseForgeFile = foundMod.file;
-                                        Pair<Boolean, Pair<Object, Object>> update = dm
-                                            .checkforUpdateOnCurseForge(instanceOrServer,
-                                                curseForgeProject, reinstalling);
-
-                                        if (update.left()) {
-                                            modUpdates.put(dm, update.right());
-                                        }
-                                    });
-                                }
-                            });
-                    }
-                }
-            }
-        }
+        });
     }
 }

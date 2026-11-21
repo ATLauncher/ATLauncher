@@ -18,10 +18,13 @@
 package com.atlauncher.data;
 
 import java.awt.Window;
+import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
 
+import com.atlauncher.FileSystem;
 import com.atlauncher.data.curseforge.CurseForgeFile;
+import com.atlauncher.data.curseforge.CurseForgeFileHash;
 import com.atlauncher.data.curseforge.CurseForgeProject;
 import com.atlauncher.data.minecraft.loaders.LoaderVersion;
 import com.atlauncher.data.modrinth.ModrinthDownloadMetadata;
@@ -29,6 +32,7 @@ import com.atlauncher.data.modrinth.ModrinthFile;
 import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.gui.dialogs.ProgressDialog;
+import com.atlauncher.network.Download;
 
 import okhttp3.OkHttpClient;
 
@@ -101,6 +105,42 @@ public interface ModManagement {
         ModrinthVersion version,
         OkHttpClient progressClient);
 
-    public abstract DisableableMod reinstallModFromCurseForge(DisableableMod mod, CurseForgeProject project,
-        CurseForgeFile version, OkHttpClient progressClient);
+    public default DisableableMod reinstallModFromCurseForge(DisableableMod mod, CurseForgeProject project,
+        CurseForgeFile version, OkHttpClient progressClient) {
+        File enabledFile = mod.getFile(this);
+        File installedFile = mod.getActualFile(this);
+        if (enabledFile == null || installedFile == null) {
+            return null;
+        }
+
+        String filename = mod.disabled ? version.fileName + ".disabled" : version.fileName;
+        Path cachedFile = FileSystem.DOWNLOADS.resolve(version.fileName);
+        Path oldFile = installedFile.toPath();
+        Path newFile = enabledFile.toPath().resolveSibling(filename);
+        String hash = version.hashes.stream().filter(CurseForgeFileHash::isSha1).map(h -> h.value).findFirst()
+            .orElseGet(() -> version.hashes.stream().filter(CurseForgeFileHash::isMd5)
+                .map(h -> h.value).findFirst().orElse(null));
+
+        if (version.downloadUrl == null) {
+            if (!DisableableMod.installBrowserReplacement(cachedFile, oldFile, newFile, hash, version.fileLength)) {
+                return null;
+            }
+        } else {
+            Download download = Download.build().setUrl(version.downloadUrl)
+                .downloadTo(cachedFile).size(version.fileLength).withHttpClient(progressClient);
+            if (hash != null) {
+                download.hash(hash);
+            }
+            if (!DisableableMod.installReplacement(download, cachedFile, oldFile, newFile)) {
+                return null;
+            }
+        }
+
+        DisableableMod replacement = new DisableableMod(project.name, version.displayName, true, version.fileName,
+            mod.type, null, project.summary, mod.disabled, mod.userAdded, true, false, project, version);
+        replacement.path = mod.path;
+        replacement.userChanged = true;
+        replacement.scanInternalModMetadata(newFile);
+        return replacement;
+    }
 }

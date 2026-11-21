@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.atlauncher.network.Download;
+import com.atlauncher.utils.Hashing;
 
 class DisableableModTest {
     @TempDir
@@ -73,5 +74,27 @@ class DisableableModTest {
 
         assertTrue(DisableableMod.installReplacement(mock(Download.class), replacement, installed, installed));
         assertEquals(2, Files.readAllBytes(installed)[0]);
+    }
+
+    @Test
+    void installsOnlyVerifiedBrowserDownloadsAndPreservesDisabledState() throws Exception {
+        Path installed = Files.write(root.resolve("old.jar.disabled"), new byte[] { 1 });
+        Path replacement = root.resolve("new.jar.disabled");
+        Path expected = Files.write(root.resolve("expected.jar"), new byte[] { 2 });
+        String sha1 = Hashing.sha1(expected).toString();
+        Path downloaded = root.resolve("new.jar");
+
+        assertFalse(DisableableMod.installBrowserReplacement(downloaded, installed, replacement, sha1, 1));
+
+        Files.write(downloaded, new byte[] { 3 });
+        assertFalse(DisableableMod.installBrowserReplacement(downloaded, installed, replacement, sha1, 1));
+        assertEquals(1, Files.readAllBytes(installed)[0]);
+        assertFalse(Files.exists(replacement));
+
+        Files.write(downloaded, new byte[] { 2 });
+        assertTrue(DisableableMod.installBrowserReplacement(downloaded, installed, replacement, sha1, 1));
+        assertFalse(Files.exists(installed));
+        assertEquals(2, Files.readAllBytes(replacement)[0]);
+        assertTrue(Files.isRegularFile(downloaded));
     }
 }

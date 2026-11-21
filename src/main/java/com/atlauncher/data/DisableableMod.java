@@ -51,6 +51,7 @@ import com.atlauncher.managers.MinecraftManager;
 import com.atlauncher.managers.PerformanceManager;
 import com.atlauncher.network.Download;
 import com.atlauncher.utils.CurseForgeApi;
+import com.atlauncher.utils.Hashing;
 import com.atlauncher.utils.InternalModMetadataUtils;
 import com.atlauncher.utils.ModrinthApi;
 import com.atlauncher.utils.Pair;
@@ -273,12 +274,35 @@ public class DisableableMod implements Serializable {
 
     static boolean installReplacement(Download download, Path cachedFile, Path oldFile, Path newFile) {
         try {
+            if (download.needToDownload()) {
+                download.downloadFile();
+            }
+        } catch (IOException e) {
+            LogManager.logStackTrace("Failed to download replacement for " + oldFile, e);
+            return false;
+        }
+        return installReplacement(cachedFile, oldFile, newFile);
+    }
+
+    static boolean installBrowserReplacement(Path cachedFile, Path oldFile, Path newFile, String hash,
+        long expectedSize) {
+        if (hash == null || !Files.isRegularFile(cachedFile)
+            || (expectedSize > 0 && cachedFile.toFile().length() != expectedSize)) {
+            return false;
+        }
+        String actualHash = (hash.length() == 32 ? Hashing.md5(cachedFile) : Hashing.sha1(cachedFile)).toString();
+        if (!hash.equalsIgnoreCase(actualHash)) {
+            LogManager.warn("Browser download hash does not match for " + cachedFile.getFileName());
+            return false;
+        }
+        return installReplacement(cachedFile, oldFile, newFile);
+    }
+
+    private static boolean installReplacement(Path cachedFile, Path oldFile, Path newFile) {
+        try {
             if (!oldFile.equals(newFile) && Files.exists(newFile)) {
                 LogManager.warn("Cannot replace " + oldFile + " because " + newFile + " already exists");
                 return false;
-            }
-            if (download.needToDownload()) {
-                download.downloadFile();
             }
 
             Files.createDirectories(newFile.getParent());
