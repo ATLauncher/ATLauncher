@@ -208,6 +208,11 @@ jar {
     }
 }
 
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
 apollo {
     customTypeMapping = [
         "ID"      : "java.lang.String",
