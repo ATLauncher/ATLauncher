@@ -11,3 +11,4 @@ This changelog only contains the changes that are unreleased. For changes for in
 - Some potential path traversal issues when unzipping and downloading from Modrinth
 
 ### Misc
+- Make built jar files reproducible
