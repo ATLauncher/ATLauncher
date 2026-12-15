@@ -39,7 +39,9 @@ import org.apache.commons.compress.archivers.ArchiveStreamFactory;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.apache.commons.compress.utils.IOUtils;
+import org.zeroturnaround.zip.MaliciousZipException;
 import org.zeroturnaround.zip.NameMapper;
+import org.zeroturnaround.zip.ZipException;
 import org.zeroturnaround.zip.ZipUtil;
 
 import com.atlauncher.managers.LogManager;
@@ -120,37 +122,56 @@ public class ArchiveUtils {
     }
 
     public static boolean extract(Path archivePath, Path extractToPath, NameMapper nameMapper) {
+        Path root = extractToPath.toAbsolutePath().normalize();
         try {
-            ZipUtil.unpack(archivePath.toFile(), extractToPath.toFile(), nameMapper);
+            ZipUtil.unpack(archivePath.toFile(), root.toFile(), name -> {
+                String mapped = nameMapper.map(name);
+                if (mapped == null) {
+                    return null;
+                }
+                try {
+                    return root.relativize(resolveEntry(root, mapped)).toString();
+                } catch (IllegalArgumentException e) {
+                    throw new MaliciousZipException(root.toFile(), mapped);
+                }
+            });
             return true;
-        } catch (Throwable t) {
-            // allow this to fail as we can fallback to Apache Commons library
-            LogManager.error("Failed to extract " + archivePath.toAbsolutePath());
+        } catch (MaliciousZipException e) {
+            LogManager.logStackTrace(e);
+            return false;
+        } catch (ZipException | IllegalArgumentException e) {
+            // Java's ZIP decoder can throw IllegalArgumentException for malformed entry names (#474).
+            LogManager.error("Failed to extract " + archivePath.toAbsolutePath() + ". Trying fallback method");
         }
 
+        return extractWithCommons(archivePath, root, nameMapper);
+    }
+
+    private static Path resolveEntry(Path root, String name) {
+        try {
+            return FileUtils.resolveInside(root, name);
+        } catch (InvalidPathException e) {
+            // Some packs decode with characters that Windows cannot represent in filenames (#474).
+            String cleaned = name.replaceAll("[:*?\"<>|]", "");
+            Path target = FileUtils.resolveInside(root, cleaned);
+            LogManager.warn(String.format("Invalid archive path '%s'. Renaming to '%s'", name, cleaned));
+            return target;
+        }
+    }
+
+    static boolean extractWithCommons(Path archivePath, Path extractToPath, NameMapper nameMapper) {
         try (ZipFile zf = ZipFile.builder().setPath(archivePath).get()) {
             Enumeration<ZipArchiveEntry> entries = zf.getEntries();
             while (entries.hasMoreElements()) {
                 ZipArchiveEntry entry = entries.nextElement();
 
-                Path outputPath;
                 String fileName = nameMapper.map(entry.getName());
 
                 if (fileName == null) {
                     continue;
                 }
 
-                try {
-                    outputPath = extractToPath.resolve(fileName);
-                } catch (InvalidPathException e) {
-                    String newFilename = fileName.replaceAll("[:*\\?\"<>|]", "");
-                    LogManager
-                            .warn(String.format("InvalidPath when extracting file with name of '%s'. Renaming to '%s'",
-                                    fileName, newFilename));
-                    outputPath = extractToPath.resolve(newFilename);
-                }
-
-                File f = outputPath.toFile();
+                File f = resolveEntry(extractToPath, fileName).toFile();
                 if (entry.isDirectory()) {
                     if (!f.isDirectory() && !f.mkdirs()) {
                         throw new IOException("Failed to create directory " + f);

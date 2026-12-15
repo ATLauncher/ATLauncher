@@ -539,7 +539,9 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         fireSubProgressUnknown();
 
         Path serverPackExtractedPath = this.temp.resolve("serverpack");
-        ArchiveUtils.extract(serverPackFile, serverPackExtractedPath);
+        if (!ArchiveUtils.extract(serverPackFile, serverPackExtractedPath)) {
+            throw new IOException("Failed to extract " + serverPackFile);
+        }
         Files.delete(serverPackFile);
 
         File[] directories = serverPackExtractedPath.toFile()
@@ -999,7 +1001,9 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
                 CurseForgeManifest.class);
         curseForgeExtractedPath = this.temp.resolve("curseforgeimport");
 
-        ArchiveUtils.extract(manifestFile, curseForgeExtractedPath);
+        if (!ArchiveUtils.extract(manifestFile, curseForgeExtractedPath)) {
+            throw new IOException("Failed to extract " + manifestFile);
+        }
         Files.delete(manifestFile);
 
         generatePackVersionFromCurseForgeManifest();
@@ -1042,7 +1046,9 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         fireSubProgressUnknown();
 
         modrinthExtractedPath = this.temp.resolve("modrinthimport");
-        ArchiveUtils.extract(manifestFile, modrinthExtractedPath);
+        if (!ArchiveUtils.extract(manifestFile, modrinthExtractedPath)) {
+            throw new IOException("Failed to extract " + manifestFile);
+        }
 
         try (InputStreamReader fileReader = new InputStreamReader(
                 Files.newInputStream(modrinthExtractedPath.resolve("modrinth.index.json")),
@@ -3184,7 +3190,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
 
         this.selectedMods.stream().filter(mod -> mod.download != DownloadType.browser).forEach(mod -> {
             com.atlauncher.network.Download download = new com.atlauncher.network.Download()
-                    .setUrl(mod.getDownloadUrl()).downloadTo(FileSystem.DOWNLOADS.resolve(mod.getFile()))
+                    .setUrl(mod.getDownloadUrl()).downloadTo(FileUtils.resolveInside(FileSystem.DOWNLOADS, mod.getFile()))
                     .size(mod.filesize).withInstanceInstaller(this)
                     .withModrinthDownloadMetadata(ModrinthDownloadMetadata.from(
                             ModrinthDownloadMetadata.Reason.MODPACK, this.minecraftVersion.id, this.loaderVersion,
@@ -3563,8 +3569,12 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
             fireTask(GetText.tr("Extracting Configs"));
 
             Path configsExtractedPath = this.temp.resolve("configs");
-            ArchiveUtils.extract(configs.toPath(), this.root);
-            ArchiveUtils.extract(configs.toPath(), configsExtractedPath);
+            if (!ArchiveUtils.extract(configs.toPath(), this.root)) {
+                throw new IOException("Failed to extract " + configs.toPath());
+            }
+            if (!ArchiveUtils.extract(configs.toPath(), configsExtractedPath)) {
+                throw new IOException("Failed to extract " + configs.toPath());
+            }
             Utils.delete(configs);
 
             // Read the config files and add them to the override paths

@@ -32,6 +32,10 @@ public class ModrinthModpackFile {
     public Long fileSize = null;
 
     public ModType getType() {
+        return getType(path.replace('\\', '/'));
+    }
+
+    private static ModType getType(String path) {
         if (path.startsWith("datapacks/")) {
             return ModType.datapack;
         }
@@ -66,24 +70,28 @@ public class ModrinthModpackFile {
             serverEnv = env.getOrDefault("server", "required");
         }
 
-        int lastIndexOfSlash = path.contains("\\") ? path.lastIndexOf("\\") : path.lastIndexOf("/");
+        String normalized = path.replace('\\', '/');
+        int lastIndexOfSlash = normalized.lastIndexOf('/');
+        if (lastIndexOfSlash < 0 || normalized.contains(":")) {
+            throw new IllegalArgumentException("Invalid Modrinth file path: " + path);
+        }
+        for (String component : normalized.split("/", -1)) {
+            if (component.isEmpty() || component.equals(".") || component.equals("..")) {
+                throw new IllegalArgumentException("Invalid Modrinth file path: " + path);
+            }
+        }
 
         mod.client = !clientEnv.equals("unsupported");
         mod.server = !serverEnv.equals("unsupported");
         mod.download = DownloadType.direct;
-        mod.file = path.substring(lastIndexOfSlash + 1);
-        mod.path = path.substring(0, lastIndexOfSlash);
+        mod.file = normalized.substring(lastIndexOfSlash + 1);
+        mod.path = normalized.substring(0, lastIndexOfSlash);
         mod.sha1 = hashes.get("sha1");
         mod.name = path.replace("mods/", "").replace("mods\\", "").replace(".jar", "");
         mod.url = downloads.get(0);
-        mod.type = getType();
+        mod.type = getType(normalized);
         mod.version = "";
         mod.optional = isServer ? serverEnv.equals("optional") : clientEnv.equals("optional");
-
-        if (mod.path.startsWith("\\") || mod.path.startsWith("/") || mod.path.contains("..")
-                || mod.path.matches("/^[A-Za-z]:/")) {
-            mod.path = mod.type == ModType.datapack ? "datapacks/" : "mods/";
-        }
 
         if (fileSize != null) {
             mod.filesize = Math.toIntExact(fileSize);

@@ -737,7 +737,12 @@ public final class Download {
         if (Files.exists(this.to) && this.unzipTo != null) {
             FileUtils.createDirectory(this.unzipTo);
 
-            ArchiveUtils.extract(this.to, this.unzipTo);
+            if (!ArchiveUtils.extract(this.to, this.unzipTo)) {
+                if (this.instanceInstaller != null) {
+                    this.instanceInstaller.cancel(true);
+                }
+                throw new IllegalStateException("Failed to extract " + this.to);
+            }
 
             if (this.deleteAfterExtract) {
                 FileUtils.delete(this.to);

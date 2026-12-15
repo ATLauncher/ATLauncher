@@ -34,6 +34,7 @@ import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.managers.DialogManager;
 import com.atlauncher.managers.LogManager;
+import com.atlauncher.utils.FileUtils;
 import com.atlauncher.utils.Hashing;
 import com.atlauncher.utils.OS;
 import com.atlauncher.utils.Utils;
@@ -377,7 +378,7 @@ public class Mod {
     }
 
     public boolean downloadClient(InstanceInstaller installer, int attempt) {
-        File fileLocation = FileSystem.DOWNLOADS.resolve(getFile()).toFile();
+        File fileLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, getFile()).toFile();
 
         if (fileLocation.exists()) {
             if (this.shouldForce()) {
@@ -500,7 +501,7 @@ public class Mod {
                                 Utils.moveFile(downloadsFolderFile, fileLocation, true);
                             }
                             // Check to see if a browser has added a .zip to the end of the file
-                            File zipAddedFile = FileSystem.DOWNLOADS.resolve(getFile() + ".zip").toFile();
+                            File zipAddedFile = FileUtils.resolveInside(FileSystem.DOWNLOADS, getFile() + ".zip").toFile();
                             if (zipAddedFile.exists()) {
                                 Utils.moveFile(zipAddedFile, fileLocation, true);
                             } else {
@@ -537,7 +538,7 @@ public class Mod {
     }
 
     public boolean downloadServer(InstanceInstaller installer, int attempt) {
-        File fileLocation = FileSystem.DOWNLOADS.resolve(getServerFile()).toFile();
+        File fileLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, getServerFile()).toFile();
         if (fileLocation.exists()) {
             if (this.shouldForce()) {
                 Utils.delete(fileLocation); // File exists but is corrupt, delete it
@@ -639,7 +640,7 @@ public class Mod {
                             Utils.moveFile(downloadsFolderFile, fileLocation, true);
                         }
                         // Check to see if a browser has added a .zip to the end of the file
-                        File zipAddedFile = FileSystem.DOWNLOADS.resolve(getServerFile() + ".zip").toFile();
+                        File zipAddedFile = FileUtils.resolveInside(FileSystem.DOWNLOADS, getServerFile() + ".zip").toFile();
                         if (zipAddedFile.exists()) {
                             Utils.moveFile(zipAddedFile, fileLocation, true);
                         } else {
@@ -676,10 +677,10 @@ public class Mod {
         File fileLocation;
         ModType thisType;
         if (installer.isServer && this.serverUrl != null) {
-            fileLocation = FileSystem.DOWNLOADS.resolve(getServerFile()).toFile();
+            fileLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, getServerFile()).toFile();
             thisType = this.serverType;
         } else {
-            fileLocation = FileSystem.DOWNLOADS.resolve(getFile()).toFile();
+            fileLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, getFile()).toFile();
             thisType = this.type;
         }
         switch (thisType) {

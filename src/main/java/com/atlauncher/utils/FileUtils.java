@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import com.atlauncher.App;
@@ -28,6 +29,30 @@ import com.atlauncher.managers.LogManager;
 import com.atlauncher.utils.walker.DeleteDirVisitor;
 
 public class FileUtils {
+    private static final Pattern DRIVE_PREFIX = Pattern.compile("(^|/)[A-Za-z]:");
+
+    /** Resolve an untrusted pack path using the same separators on every platform. */
+    public static Path resolveInside(Path directory, String name) {
+        String relative = name.replace('\\', '/');
+        if (relative.startsWith("/") || DRIVE_PREFIX.matcher(relative).find()) {
+            throw new IllegalArgumentException("Absolute or drive-qualified path: " + name);
+        }
+
+        Path root = directory.toAbsolutePath().normalize();
+        Path target = root.resolve(relative).normalize();
+        if (target.equals(root) || !target.startsWith(root)) {
+            throw new IllegalArgumentException("Path outside destination: " + name);
+        }
+
+        // Lexical containment alone doesn't protect against existing links in the destination.
+        for (Path current = target; !current.equals(root); current = current.getParent()) {
+            if (Files.isSymbolicLink(current)) {
+                throw new IllegalArgumentException("Symbolic link in destination: " + name);
+            }
+        }
+        return target;
+    }
+
     public static boolean delete(Path path) {
         return delete(path, false);
     }
