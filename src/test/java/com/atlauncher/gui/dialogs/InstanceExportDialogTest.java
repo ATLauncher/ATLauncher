@@ -20,6 +20,7 @@ package com.atlauncher.gui.dialogs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.mock;
@@ -48,6 +49,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JFrame;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
@@ -97,6 +99,9 @@ class InstanceExportDialogTest {
         Path instanceDir = Files.createDirectory(testDir.resolve("instance"));
         Files.createFile(Files.createDirectory(instanceDir.resolve("mods")).resolve(MOD_FILE));
 
+        Files.createFile(instanceDir.resolve("instance.json"));
+        Files.createFile(instanceDir.resolve("instance.json.bak"));
+
         Instance instance = mock(Instance.class);
         when(instance.getRoot()).thenReturn(instanceDir);
         instance.launcher = new InstanceLauncher();
@@ -136,7 +141,10 @@ class InstanceExportDialogTest {
                 App.TOASTER = toaster;
                 owner.setSize(640, 480);
                 owner.setVisible(true);
-                return new InstanceExportDialog(instance);
+                InstanceExportDialog dialog = new InstanceExportDialog(instance);
+                assertNull(findComponent(dialog, JCheckBox.class, box -> "instance.json".equals(box.getText())));
+                assertNull(findComponent(dialog, JCheckBox.class, box -> "instance.json.bak".equals(box.getText())));
+                return dialog;
             });
             FutureTask<Void> show = scheduleOnEdt(() -> {
                 exportDialog.setVisible(true);

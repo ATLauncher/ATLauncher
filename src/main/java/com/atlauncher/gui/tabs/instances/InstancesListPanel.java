@@ -19,7 +19,12 @@ package com.atlauncher.gui.tabs.instances;
 
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.nio.file.Path;
 import java.util.stream.Collectors;
+
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
 
 import org.mini2Dx.gettext.GetText;
 
@@ -29,7 +34,9 @@ import com.atlauncher.gui.card.InstanceCard;
 import com.atlauncher.gui.card.NilCard;
 import com.atlauncher.gui.panels.HierarchyPanel;
 import com.atlauncher.gui.tabs.InstancesTab;
+import com.atlauncher.managers.InstanceManager;
 import com.atlauncher.managers.PerformanceManager;
+import com.atlauncher.utils.OS;
 import com.atlauncher.viewmodel.base.IInstancesTabViewModel;
 import com.google.common.collect.Lists;
 
@@ -76,9 +83,20 @@ public final class InstancesListPanel extends HierarchyPanel {
 
                     removeAll();
 
-                    if (instances.isEmpty()) {
+                    for (Path directory : InstanceManager.getUnavailableInstances()) {
+                        JPanel warning = new JPanel();
+                        warning.add(new JLabel(GetText.tr("Could not load instance {0}. Check the logs for details.",
+                                directory.getFileName().toString())));
+                        JButton open = new JButton(GetText.tr("Open folder"));
+                        open.addActionListener(event -> OS.openFileExplorer(directory));
+                        warning.add(open);
+                        this.add(warning, gbc);
+                        gbc.gridy++;
+                    }
+
+                    if (instances.isEmpty() && gbc.gridy == 0) {
                         this.add(this.nilCard, gbc);
-                    } else {
+                    } else if (!instances.isEmpty()) {
                         PerformanceManager.start("Render cards");
                         // Portion up into chunks of 10, to make rendering easier
                         Lists.partition(instances, 10).forEach(subInstances -> {
@@ -95,6 +113,8 @@ public final class InstancesListPanel extends HierarchyPanel {
                         PerformanceManager.end("Render cards");
                     }
 
+                    revalidate();
+                    repaint();
                     viewModel.setIsLoading(false); // Broken, reason above
 
                     // After repainting is done, let scroll view resume

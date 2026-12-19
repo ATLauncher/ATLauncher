@@ -52,6 +52,7 @@ import com.atlauncher.data.InstanceExportFormat;
 import com.atlauncher.data.MicrosoftAccount;
 import com.atlauncher.gui.components.JLabelWithHover;
 import com.atlauncher.managers.AccountManager;
+import com.atlauncher.repository.impl.InstanceMetadataRepository;
 import com.atlauncher.utils.ComboItem;
 import com.atlauncher.utils.OS;
 import com.atlauncher.utils.Pair;
@@ -251,7 +252,7 @@ public class InstanceExportDialog extends JDialog {
         // get all files ignoring ATLauncher specific things as well as naughtys
         File[] files = Optional.ofNullable(instance.getRoot().toFile()
             .listFiles(pathname -> !pathname.getName().equalsIgnoreCase("disabledmods")
-                && !pathname.getName().equalsIgnoreCase("instance.json")
+                && !InstanceMetadataRepository.isMetadataFile(pathname.getName())
                 && !pathname.getName().equalsIgnoreCase(".fabric")
                 && !pathname.getName().equalsIgnoreCase(".quilt"))).orElse(new File[0]);
 

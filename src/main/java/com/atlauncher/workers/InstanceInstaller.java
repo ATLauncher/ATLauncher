@@ -136,6 +136,7 @@ import com.atlauncher.network.ErrorReporting;
 import com.atlauncher.network.GraphqlClient;
 import com.atlauncher.network.NetworkClient;
 import com.atlauncher.network.analytics.AnalyticsEvent;
+import com.atlauncher.repository.impl.InstanceMetadataRepository;
 import com.atlauncher.utils.ArchiveUtils;
 import com.atlauncher.utils.CurseForgeApi;
 import com.atlauncher.utils.FTBApi;
@@ -2439,7 +2440,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         }
     }
 
-    private void saveInstanceJson() {
+    private void saveInstanceJson() throws IOException {
         Instance instance = new Instance(this.minecraftVersion);
         instance.ROOT = this.root;
         InstanceLauncher instanceLauncher;
@@ -2537,7 +2538,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
 
         instance.launcher = instanceLauncher;
 
-        instance.save();
+        InstanceMetadataRepository.save(instance);
 
         InstanceManager.updateInstance(instance);
 

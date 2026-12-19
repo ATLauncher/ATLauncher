@@ -161,6 +161,7 @@ import com.atlauncher.network.Analytics;
 import com.atlauncher.network.DownloadPool;
 import com.atlauncher.network.GraphqlClient;
 import com.atlauncher.network.analytics.AnalyticsEvent;
+import com.atlauncher.repository.impl.InstanceMetadataRepository;
 import com.atlauncher.utils.ArchiveUtils;
 import com.atlauncher.utils.ComboItem;
 import com.atlauncher.utils.CommandExecutor;
@@ -175,7 +176,6 @@ import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.SecurityUtils;
 import com.atlauncher.utils.Utils;
 import com.atlauncher.utils.ZipNameMapper;
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonIOException;
 import com.google.gson.JsonObject;
@@ -186,8 +186,6 @@ import okhttp3.OkHttpClient;
 
 @Json
 public class Instance extends MinecraftVersion implements ModManagement {
-    private static final Gson LAUNCH_STATE_GSON = Gsons.DEFAULT.newBuilder().serializeNulls().create();
-
     public UUID uuid;
     public String inheritsFrom;
     public InstanceLauncher launcher;
@@ -881,7 +879,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
         this.setLastPlayed(Instant.now());
         this.incrementNumberOfPlays();
-        this.saveLaunchState(settingsPath, installed, updated, updatedSha1, assetsMapToResources, mojangChanges);
+        this.saveLaunchState(installed, updated, updatedSha1, assetsMapToResources, mojangChanges);
         return true;
     }
 
@@ -1355,6 +1353,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
             LogManager.logStackTrace("Failed to create export directory", e);
             return new Pair<>(null, null);
         }
+
+        overrides = overrides.stream().filter(path -> !InstanceMetadataRepository.isMetadataFile(path))
+            .collect(Collectors.toList());
 
         if (format == InstanceExportFormat.CURSEFORGE) {
             return exportAsCurseForgeZip(name, version, author, saveTo, overrides);
@@ -2098,59 +2099,43 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
     @Override
     public synchronized void save() {
-        try (OutputStreamWriter fileWriter = new OutputStreamWriter(
-            Files.newOutputStream(this.getRoot().resolve("instance.json")), StandardCharsets.UTF_8)) {
-            Gsons.DEFAULT.toJson(this, fileWriter);
-        } catch (JsonIOException | IOException e) {
+        try {
+            InstanceMetadataRepository.save(this);
+        } catch (JsonParseException | IOException e) {
             LogManager.logStackTrace(e);
         }
     }
 
-    private synchronized void saveLaunchState(Path settingsPath, JsonObject installed, JsonObject updated,
+    private synchronized void saveLaunchState(JsonObject installed, JsonObject updated,
         String updatedSha1, Boolean assetsMapToResources, List<String> mojangChanges) {
         try {
-            JsonObject settings;
-            try (BufferedReader reader = Files.newBufferedReader(settingsPath, StandardCharsets.UTF_8)) {
-                settings = Gsons.DEFAULT.fromJson(reader, JsonObject.class);
-            }
-            if (settings == null || !settings.has("launcher") || !settings.get("launcher").isJsonObject()) {
-                return;
-            }
-
-            JsonObject launcherSettings = settings.getAsJsonObject("launcher");
-            boolean applyUpdate = updated != null
-                && Objects.equals(installed.getAsJsonObject("launcher").get("minecraftVersionSha1"),
-                    launcherSettings.get("minecraftVersionSha1"))
-                && updated.keySet().stream().allMatch(field -> Objects.equals(installed.get(field), settings.get(field)));
-            if (applyUpdate) {
-                MinecraftVersionUpdates.apply(settings, updated);
-                launcherSettings.addProperty("minecraftVersionSha1", updatedSha1);
-            }
-            if (assetsMapToResources != null && applyUpdate) {
-                if (!Objects.equals(launcherSettings.get("assetsMapToResources"),
-                    Gsons.DEFAULT.toJsonTree(assetsMapToResources))) {
-                    mojangChanges.add("Updated launcher.assetsMapToResources to " + assetsMapToResources);
-                }
-                launcherSettings.addProperty("assetsMapToResources", assetsMapToResources);
-            }
-            launcherSettings.add("lastPlayed", Gsons.DEFAULT.toJsonTree(this.launcher.lastPlayed));
-            launcherSettings.addProperty("numPlays", this.launcher.numPlays);
-
-            Path temp = Files.createTempFile(settingsPath.getParent(), "instance-", ".json.tmp");
-            try {
-                try (BufferedWriter writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
-                    LAUNCH_STATE_GSON.toJson(settings, writer);
-                }
-                Files.move(temp, settingsPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            boolean applied = InstanceMetadataRepository.updateLaunchState(getRoot(), settings -> {
+                JsonObject launcherSettings = settings.getAsJsonObject("launcher");
+                boolean applyUpdate = updated != null
+                    && Objects.equals(installed.getAsJsonObject("launcher").get("minecraftVersionSha1"),
+                        launcherSettings.get("minecraftVersionSha1"))
+                    && updated.keySet().stream().allMatch(field -> Objects.equals(installed.get(field), settings.get(field)));
                 if (applyUpdate) {
-                    String previousSha1 = Optional.ofNullable(this.launcher.minecraftVersionSha1).orElse("unset");
-                    this.launcher.minecraftVersionSha1 = updatedSha1;
-                    String logPrefix = "[Mojang] " + this.getName() + " (Minecraft " + this.id + ") - ";
-                    LogManager.info(logPrefix + "Updated definition SHA-1 from " + previousSha1 + " to " + updatedSha1);
-                    mojangChanges.forEach(change -> LogManager.info(logPrefix + change));
+                    MinecraftVersionUpdates.apply(settings, updated);
+                    launcherSettings.addProperty("minecraftVersionSha1", updatedSha1);
                 }
-            } finally {
-                Files.deleteIfExists(temp);
+                if (assetsMapToResources != null && applyUpdate) {
+                    if (!Objects.equals(launcherSettings.get("assetsMapToResources"),
+                        Gsons.DEFAULT.toJsonTree(assetsMapToResources))) {
+                        mojangChanges.add("Updated launcher.assetsMapToResources to " + assetsMapToResources);
+                    }
+                    launcherSettings.addProperty("assetsMapToResources", assetsMapToResources);
+                }
+                launcherSettings.add("lastPlayed", Gsons.DEFAULT.toJsonTree(this.launcher.lastPlayed));
+                launcherSettings.addProperty("numPlays", this.launcher.numPlays);
+                return applyUpdate;
+            });
+            if (applied) {
+                String previousSha1 = Optional.ofNullable(this.launcher.minecraftVersionSha1).orElse("unset");
+                this.launcher.minecraftVersionSha1 = updatedSha1;
+                String logPrefix = "[Mojang] " + this.getName() + " (Minecraft " + this.id + ") - ";
+                LogManager.info(logPrefix + "Updated definition SHA-1 from " + previousSha1 + " to " + updatedSha1);
+                mojangChanges.forEach(change -> LogManager.info(logPrefix + change));
             }
         } catch (IOException | JsonParseException e) {
             LogManager.logStackTrace("Could not save instance launch state", e, false);
@@ -2498,9 +2483,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
             final ProgressDialog<Void> dialog = new ProgressDialog<>(GetText.tr("Cloning Instance"), 0,
                 GetText.tr("Cloning Instance. Please wait..."), null, App.launcher.getParent());
             dialog.addThread(new Thread(() -> {
-                InstanceManager.cloneInstance(this, newName);
+                boolean cloned = InstanceManager.cloneInstance(this, newName);
                 dialog.close();
-                App.TOASTER.pop(GetText.tr("Cloned Instance Successfully"));
+                App.TOASTER.pop(cloned ? GetText.tr("Cloned Instance Successfully") : GetText.tr("Failed to clone instance"));
             }));
             dialog.start();
         } else if (clonedName == null || clonedName.isEmpty()) {

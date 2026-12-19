@@ -88,5 +88,7 @@ public final class Gsons {
 
     public static final Gson DEFAULT = BASE.newBuilder().setPrettyPrinting().create();
 
+    public static final Gson DEFAULT_WITH_NULLS = DEFAULT.newBuilder().serializeNulls().create();
+
     public static final Gson DEFAULT_SLIM = BASE.newBuilder().create();
 }

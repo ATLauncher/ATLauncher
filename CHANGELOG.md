@@ -8,5 +8,6 @@ This changelog only contains the changes that are unreleased. For changes for in
 ### New Features
 
 ### Fixes
+- When an instance becomes corrupt, attempt to recover it on launch [#878]
 
 ### Misc
