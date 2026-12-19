@@ -300,7 +300,7 @@ public class ModUpdatesChooserCard extends JPanel {
             Optional<CurseForgeAttachment> logo = curseForgeProject.getLogo();
 
             if (logo.isPresent()) {
-                return logo.get().thumbnailUrl;
+                return logo.get().getThumbnailUrl();
             }
         }
 

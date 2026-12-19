@@ -54,6 +54,7 @@ import com.atlauncher.gui.dialogs.FileChooserDialog;
 import com.atlauncher.gui.dialogs.ModrinthExportOverridesDialog;
 import com.atlauncher.gui.dialogs.ProgressDialog;
 import com.atlauncher.managers.AccountManager;
+import com.atlauncher.repository.impl.InstanceMetadataRepository;
 import com.atlauncher.utils.ComboItem;
 import com.atlauncher.utils.OS;
 import com.atlauncher.utils.Pair;
@@ -331,7 +332,7 @@ public class ExportSection extends SectionPanel {
 
         File[] files = Optional.ofNullable(instance.getRoot().toFile()
             .listFiles(pathname -> !pathname.getName().equalsIgnoreCase("disabledmods")
-                && !pathname.getName().equalsIgnoreCase("instance.json")
+                && !InstanceMetadataRepository.isMetadataFile(pathname.getName())
                 && !pathname.getName().equalsIgnoreCase(".fabric")
                 && !pathname.getName().equalsIgnoreCase(".quilt"))).orElse(new File[0]);
 

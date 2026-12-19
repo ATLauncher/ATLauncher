@@ -17,74 +17,43 @@
  */
 package com.atlauncher.workers;
 
-import java.awt.Graphics2D;
-import java.awt.image.BufferedImage;
-import java.io.BufferedInputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.concurrent.ExecutionException;
 
-import javax.imageio.ImageIO;
 import javax.swing.ImageIcon;
 import javax.swing.JLabel;
 import javax.swing.SwingWorker;
 
 import com.atlauncher.FileSystem;
-import com.atlauncher.network.Download;
-import com.atlauncher.network.DownloadException;
+import com.atlauncher.Network;
+
+import okhttp3.HttpUrl;
 
 public class BackgroundImageWorker extends SwingWorker<ImageIcon, Object> {
     private final JLabel label;
     private final String url;
     private final int width;
     private final int height;
+    private final String revision;
 
     public BackgroundImageWorker(JLabel label, String url, int width, int height) {
+        this(label, url, width, height, null);
+    }
+
+    public BackgroundImageWorker(JLabel label, String url, int width, int height, String revision) {
         this.label = label;
         this.url = url;
         this.width = width;
         this.height = height;
+        this.revision = revision;
     }
 
     @Override
     protected ImageIcon doInBackground() throws Exception {
-        Path path = FileSystem.REMOTE_IMAGE_CACHE.resolve(this.url.replaceAll("[^A-Za-z0-9]", ""));
-
-        Download download = Download.build().setUrl(this.url).ignoreFailures().downloadTo(path);
-
-        if (!Files.exists(path)) {
-            try {
-                download.downloadFile();
-            } catch (DownloadException ignored) {
-                // ignored
-            }
+        if (url == null || HttpUrl.parse(url) == null) {
+            return null;
         }
-
-        if (Files.exists(path)) {
-            try (BufferedInputStream inputStream = new BufferedInputStream(Files.newInputStream(path))) {
-                BufferedImage sourceImage = ImageIO.read(inputStream);
-                if (sourceImage != null) {
-                    int newWidth = width;
-                    int newHeight = height;
-
-                    // Compute scales to maintain the aspect ratio
-                    if (sourceImage.getWidth() > sourceImage.getHeight()) {
-                        newHeight = (sourceImage.getHeight() * width) / sourceImage.getWidth();
-                    } else {
-                        newWidth = (sourceImage.getWidth() * height) / sourceImage.getHeight();
-                    }
-
-                    BufferedImage scaledImage = new BufferedImage(newWidth, newHeight, BufferedImage.TYPE_INT_ARGB);
-                    Graphics2D g2d = scaledImage.createGraphics();
-                    g2d.drawImage(sourceImage, 0, 0, newWidth, newHeight, null);
-                    g2d.dispose();
-                    sourceImage.flush(); // Immediately discard large source image buffer
-                    return new ImageIcon(scaledImage);
-                }
-            }
-        }
-
-        return null;
+        return new RemoteImageCache(FileSystem.REMOTE_IMAGE_CACHE, Network.CLIENT)
+                .load(url, revision, width, height);
     }
 
     @Override

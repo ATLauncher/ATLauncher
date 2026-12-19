@@ -17,13 +17,10 @@
  */
 package com.atlauncher.managers;
 
-import java.io.File;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Files;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,17 +29,19 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.mini2Dx.gettext.GetText;
+
+import com.atlauncher.App;
 import com.atlauncher.FileSystem;
 import com.atlauncher.Gsons;
 import com.atlauncher.data.Instance;
 import com.atlauncher.data.MicrosoftAccount;
 import com.atlauncher.data.Pack;
 import com.atlauncher.exceptions.InvalidPack;
+import com.atlauncher.repository.impl.InstanceMetadataRepository;
 import com.atlauncher.utils.CurseForgeApi;
 import com.atlauncher.utils.FileUtils;
 import com.atlauncher.utils.Utils;
-import com.google.gson.JsonIOException;
-import com.google.gson.JsonSyntaxException;
 
 import io.reactivex.rxjava3.core.Observable;
 import io.reactivex.rxjava3.subjects.BehaviorSubject;
@@ -71,6 +70,12 @@ public class InstanceManager {
         return INSTANCES.getValue();
     }
 
+    private static volatile List<Path> unavailable = java.util.Collections.emptyList();
+
+    public static List<Path> getUnavailableInstances() {
+        return unavailable;
+    }
+
     /**
      * Loads the user installed Instances
      */
@@ -78,80 +83,70 @@ public class InstanceManager {
         PerformanceManager.start();
         LogManager.debug("Loading instances");
         List<Instance> newInstances = new ArrayList<>();
+        List<Path> failed = new ArrayList<>();
+        int restored = 0;
 
         for (String folder : Optional.ofNullable(FileSystem.INSTANCES.toFile().list(Utils.getInstanceFileFilter()))
             .orElse(new String[0])) {
             Path instanceDir = FileSystem.INSTANCES.resolve(folder);
-            File instanceJsonFile = new File(instanceDir.toFile(), "instance.json");
 
             Instance instance;
-
             try {
-                try (InputStreamReader fileReader = new InputStreamReader(
-                    Files.newInputStream(instanceDir.resolve("instance.json")), StandardCharsets.UTF_8)) {
-                    instance = Gsons.DEFAULT.fromJson(fileReader, Instance.class);
-                    if (instance == null) {
-                        throw new JsonSyntaxException("Error parsing instance.json as Instance");
-                    }
-                    instance.ROOT = instanceDir;
-                    LogManager.debug("Loaded instance from " + instanceDir);
-
-                    if (instance.launcher == null) {
-                        instance = null;
-                        throw new JsonSyntaxException("Error parsing instance.json as Instance");
-                    }
-                } catch (JsonIOException | JsonSyntaxException e) {
-                    LogManager.logStackTrace("Failed to load instance in the folder " + instanceDir, e, false);
-                    continue;
+                InstanceMetadataRepository.LoadResult result = InstanceMetadataRepository.load(instanceDir);
+                instance = result.instance;
+                if (result.restoredFrom != null) {
+                    restored++;
                 }
-
-                if (instance.launcher.curseForgeManifest != null
-                    && instance.launcher.curseForgeManifest.projectID != null
-                    && instance.launcher.curseForgeManifest.fileID != null) {
-                    LogManager.info(String.format("Converting instance \"%s\" CurseForge information",
-                        instance.launcher.name));
-                    instance.launcher.curseForgeProject = CurseForgeApi
-                        .getProjectById(instance.launcher.curseForgeManifest.projectID);
-                    instance.launcher.curseForgeFile = CurseForgeApi.getFileForProject(
-                        instance.launcher.curseForgeManifest.projectID,
-                        instance.launcher.curseForgeManifest.fileID);
-                    instance.launcher.curseForgeManifest = null;
-
-                    instance.save();
-                }
-
-                if (instance.launcher.numPlays == null) {
-                    LogManager.info(String.format("Converting instance \"%s\" numPlays/lastPlayed",
-                        instance.launcher.name));
-                    instance.launcher.numPlays = instance.numPlays;
-                    instance.launcher.lastPlayed = instance.lastPlayed;
-
-                    instance.save();
-                }
-
-                if (instance.launcher.createdAt == Instant.EPOCH) {
-                    LogManager.info(String.format("Filling in instance \"%s\" createdAt field",
-                        instance.launcher.name));
-                    BasicFileAttributes attrs = Files.readAttributes(instanceJsonFile.toPath(),
-                        BasicFileAttributes.class);
-                    instance.launcher.createdAt = attrs.creationTime().toInstant();
-
-                    instance.save();
-                }
-
-                if (instance.launcher.account != null
-                    && !AccountManager.isAccountByName(instance.launcher.account)) {
-                    LogManager.warn(
-                        String.format("No account with name of %s, so setting instance account back to default",
-                            instance.launcher.account));
-                    instance.launcher.account = null;
-                    instance.save();
-                }
-
-                newInstances.add(instance);
-            } catch (IOException e2) {
-                LogManager.logStackTrace("Failed to load instance in the folder " + instanceDir, e2, false);
+            } catch (IOException | RuntimeException e) {
+                failed.add(instanceDir);
+                LogManager.logStackTrace("Failed to load instance in the folder " + instanceDir, e, false);
+                continue;
             }
+
+            if (Instant.EPOCH.equals(instance.launcher.createdAt)) {
+                try {
+                    instance.launcher.createdAt = Files.readAttributes(instanceDir.resolve("instance.json"),
+                        BasicFileAttributes.class).creationTime().toInstant();
+                    instance.save();
+                } catch (IOException e) {
+                    LogManager.logStackTrace(e);
+                }
+            }
+
+            if (instance.launcher.curseForgeManifest != null
+                && instance.launcher.curseForgeManifest.projectID != null
+                && instance.launcher.curseForgeManifest.fileID != null) {
+                LogManager.info(String.format("Converting instance \"%s\" CurseForge information",
+                    instance.launcher.name));
+                instance.launcher.curseForgeProject = CurseForgeApi
+                    .getProjectById(instance.launcher.curseForgeManifest.projectID);
+                instance.launcher.curseForgeFile = CurseForgeApi.getFileForProject(
+                    instance.launcher.curseForgeManifest.projectID,
+                    instance.launcher.curseForgeManifest.fileID);
+                instance.launcher.curseForgeManifest = null;
+
+                instance.save();
+            }
+
+            if (instance.launcher.numPlays == null) {
+                LogManager.info(String.format("Converting instance \"%s\" numPlays/lastPlayed",
+                    instance.launcher.name));
+                instance.launcher.numPlays = instance.numPlays;
+                instance.launcher.lastPlayed = instance.lastPlayed;
+
+                instance.save();
+            }
+
+            if (instance.launcher.account != null
+                && !AccountManager.isAccountByName(instance.launcher.account)) {
+                LogManager.warn(
+                    String.format("No account with name of %s, so setting instance account back to default",
+                        instance.launcher.account));
+                instance.launcher.account = null;
+                instance.save();
+            }
+
+            newInstances.add(instance);
         }
 
         List<Map<String, String>> movedPacks = ConfigManager.getConfigItem("movedPacks", new ArrayList<>());
@@ -193,21 +188,13 @@ public class InstanceManager {
             }
         });
 
-        // scan internal metadata from instance mods
-        // TODO: FIX THIS AFTER MERGE
-        //        LogManager.info("Scanning instances for internal mod metadata. This is a one time operation.");
-        //        INSTANCES.parallelStream()
-        //            .filter(instance -> instance.launcher.mods != null && instance.launcher.mods.size() != 0
-        //                && !instance.launcher.mods.stream().anyMatch(m -> m.internalModMetadata.size() != 0))
-        //            .forEach(instance -> {
-        //                instance.launcher.mods.parallelStream()
-        //                    .forEach(mod -> {
-        //                        mod.scanInternalModMetadata(mod.getFile(instance.ROOT, instance.id).toPath());
-        //                    });
-        //                instance.save();
-        //            });
-
+        unavailable = java.util.Collections.unmodifiableList(failed);
         INSTANCES.onNext(newInstances);
+        if (restored > 0 && App.TOASTER != null) {
+            App.TOASTER.pop(restored == 1
+                ? GetText.tr("Instance metadata restored")
+                : GetText.tr("Recovered {0} instances", restored));
+        }
         LogManager.debug("Finished loading instances");
         PerformanceManager.end();
     }
@@ -252,8 +239,9 @@ public class InstanceManager {
     public static boolean isInstance(String name) {
         List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
 
-        return instances.stream()
-            .anyMatch(i -> i.getSafeName().equalsIgnoreCase(name.replaceAll("[^A-Za-z0-9]", "")));
+        String safeName = name.replaceAll("[^A-Za-z0-9]", "");
+        return unavailable.stream().anyMatch(path -> path.getFileName().toString().equalsIgnoreCase(safeName))
+            || instances.stream().anyMatch(i -> i.getSafeName().equalsIgnoreCase(safeName));
     }
 
     /**
@@ -306,7 +294,7 @@ public class InstanceManager {
             .orElse(null);
     }
 
-    public static void cloneInstance(Instance instance, String clonedName) {
+    public static boolean cloneInstance(Instance instance, String clonedName) {
         Instance clonedInstance = Gsons.DEFAULT.fromJson(Gsons.DEFAULT.toJson(instance), Instance.class);
 
         if (clonedInstance == null) {
@@ -319,13 +307,26 @@ public class InstanceManager {
             clonedInstance.ROOT = FileSystem.INSTANCES.resolve(clonedInstance.getSafeName());
             clonedInstance.uuid = UUID.randomUUID();
             FileUtils.createDirectory(clonedInstance.getRoot());
-            Utils.copyDirectory(instance.getRoot().toFile(), clonedInstance.getRoot().toFile());
-            clonedInstance.save();
+            try (DirectoryStream<Path> entries = Files.newDirectoryStream(instance.getRoot())) {
+                for (Path entry : entries) {
+                    String name = entry.getFileName().toString();
+                    if (!InstanceMetadataRepository.isMetadataFile(name)
+                        && !Utils.copyDirectory(entry.toFile(), clonedInstance.getRoot().resolve(name).toFile())) {
+                        return false;
+                    }
+                }
+                InstanceMetadataRepository.save(clonedInstance);
+            } catch (IOException | RuntimeException e) {
+                LogManager.logStackTrace("Failed to clone instance", e, false);
+                return false;
+            }
 
             List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
             instances.add(clonedInstance);
             INSTANCES.onNext(instances);
+            return true;
         }
+        return false;
     }
 
     public static void addInstance(Instance instance) {

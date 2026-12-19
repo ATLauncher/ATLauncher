@@ -277,6 +277,7 @@ public class App {
      */
     public static void main(String[] args) {
         PASSED_ARGS = args;
+        Java.configureHeapFreeRatios();
 
         // Parse all the command line arguments
         parseCommandLineArguments(args);

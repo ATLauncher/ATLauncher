@@ -859,7 +859,7 @@ public class DisableableMod implements Serializable {
             Optional<CurseForgeAttachment> logo = curseForgeProject.getLogo();
 
             if (logo.isPresent()) {
-                return logo.get().thumbnailUrl;
+                return logo.get().getThumbnailUrl();
             }
         }
 

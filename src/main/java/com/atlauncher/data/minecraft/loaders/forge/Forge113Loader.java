@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import com.atlauncher.FileSystem;
+import com.atlauncher.data.minecraft.loaders.ProcessorCache;
 import com.atlauncher.Gsons;
 import com.atlauncher.data.minecraft.ArgumentRule;
 import com.atlauncher.data.minecraft.Arguments;
@@ -96,7 +97,7 @@ public class Forge113Loader extends ForgeLoader {
     public void runProcessors() {
         ForgeInstallProfile installProfile = this.getInstallProfile();
 
-        installProfile.processors.forEach(processor -> {
+        ProcessorCache.install(() -> installProfile.processors.forEach(processor -> {
             if (!instanceInstaller.isCancelled()) {
                 try {
                     processor.process(installProfile, this.tempDir, instanceInstaller);
@@ -106,7 +107,7 @@ public class Forge113Loader extends ForgeLoader {
                     instanceInstaller.cancel(true);
                 }
             }
-        });
+        }));
     }
 
     @Override

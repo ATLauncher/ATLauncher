@@ -28,4 +28,8 @@ public class CurseForgeAttachment {
 
     @SerializedName(value = "modId", alternate = { "projectId" })
     public int modId;
+
+    public String getThumbnailUrl() {
+        return thumbnailUrl == null || thumbnailUrl.trim().isEmpty() ? url : thumbnailUrl;
+    }
 }

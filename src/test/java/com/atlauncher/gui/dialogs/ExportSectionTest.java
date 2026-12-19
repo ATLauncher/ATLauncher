@@ -20,6 +20,7 @@ package com.atlauncher.gui.dialogs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.mock;
@@ -48,6 +49,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JFrame;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
@@ -98,6 +100,9 @@ class ExportSectionTest {
         Path instanceDir = Files.createDirectory(testDir.resolve("instance"));
         Files.createFile(Files.createDirectory(instanceDir.resolve("mods")).resolve(MOD_FILE));
 
+        Files.createFile(instanceDir.resolve("instance.json"));
+        Files.createFile(instanceDir.resolve("instance.json.bak"));
+
         Instance instance = mock(Instance.class);
         when(instance.getRoot()).thenReturn(instanceDir);
         instance.launcher = new InstanceLauncher();
@@ -139,6 +144,8 @@ class ExportSectionTest {
                 ExportSection section = new ExportSection(owner, instance);
                 owner.setContentPane(section);
                 owner.setVisible(true);
+                assertNull(findComponent(section, JCheckBox.class, box -> "instance.json".equals(box.getText())));
+                assertNull(findComponent(section, JCheckBox.class, box -> "instance.json.bak".equals(box.getText())));
                 return section;
             });
             FutureTask<Void> click = scheduleOnEdt(() -> {

@@ -20,19 +20,14 @@ package com.atlauncher.data;
 import java.awt.BorderLayout;
 import java.awt.Dialog.ModalityType;
 import java.awt.Dimension;
-import java.awt.Graphics2D;
-import java.awt.Image;
-import java.awt.RenderingHints;
 import java.awt.Window;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
@@ -51,6 +46,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
@@ -59,7 +55,6 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import javax.annotation.Nullable;
-import javax.imageio.ImageIO;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
@@ -104,7 +99,10 @@ import com.atlauncher.data.minecraft.JavaRuntimeManifest;
 import com.atlauncher.data.minecraft.JavaRuntimeManifestFileType;
 import com.atlauncher.data.minecraft.JavaRuntimes;
 import com.atlauncher.data.minecraft.Library;
+import com.atlauncher.data.minecraft.LoggingFile;
 import com.atlauncher.data.minecraft.MinecraftVersion;
+import com.atlauncher.data.minecraft.MinecraftVersionUpdates;
+import com.atlauncher.data.minecraft.VersionManifestVersion;
 import com.atlauncher.data.minecraft.VersionManifestVersionType;
 import com.atlauncher.data.minecraft.loaders.LoaderType;
 import com.atlauncher.data.minecraft.loaders.LoaderVersion;
@@ -156,6 +154,7 @@ import com.atlauncher.network.Analytics;
 import com.atlauncher.network.DownloadPool;
 import com.atlauncher.network.GraphqlClient;
 import com.atlauncher.network.analytics.AnalyticsEvent;
+import com.atlauncher.repository.impl.InstanceMetadataRepository;
 import com.atlauncher.utils.ArchiveUtils;
 import com.atlauncher.utils.ComboItem;
 import com.atlauncher.utils.CommandExecutor;
@@ -168,11 +167,14 @@ import com.atlauncher.utils.ModrinthApi;
 import com.atlauncher.utils.OS;
 import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.SecurityUtils;
+import com.atlauncher.utils.ThumbnailCache;
 import com.atlauncher.utils.Utils;
 import com.atlauncher.utils.ZipNameMapper;
+import com.atlauncher.writer.MinecraftLog;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonIOException;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -296,22 +298,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
         if (customImage.exists()) {
             try {
-                BufferedImage img = ImageIO.read(customImage);
-                if (img != null) {
-                    // if a square image, then make it 300x150 (without stretching) centered
-                    if (img.getHeight(null) == img.getWidth(null)) {
-                        BufferedImage dimg = new BufferedImage(300, 150, BufferedImage.TYPE_INT_ARGB);
-
-                        Graphics2D g2d = dimg.createGraphics();
-                        g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                            RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                        g2d.drawImage(img, 75, 0, 150, 150, null);
-                        g2d.dispose();
-
-                        return new ImageIcon(dimg);
-                    }
-
-                    return new ImageIcon(img.getScaledInstance(300, 150, Image.SCALE_SMOOTH));
+                ImageIcon icon = ThumbnailCache.loadCard(customImage.toPath());
+                if (icon != null) {
+                    return icon;
                 }
             } catch (IOException e) {
                 LogManager.warn("Error creating scaled image from the custom image of instance " + this.launcher.name
@@ -426,11 +415,52 @@ public class Instance extends MinecraftVersion implements ModManagement {
     }
 
     /**
-     * This will prepare the instance for launch. It will download the assets, Minecraft jar and libraries, as well as
-     * organise the libraries, ready to be played.
+     * Prepares the instance by downloading the game, libraries and assets, then organizing the files for launch.
      */
-    public boolean prepareForLaunch(ProgressDialog<Boolean> progressDialog, Path nativesTempDir,
-        Path lwjglNativesTempDir) {
+    private boolean prepareForLaunch(ProgressDialog<Boolean> progressDialog, Path nativesTempDir,
+        Path lwjglNativesTempDir, boolean offline) {
+        JsonObject installed = null;
+        JsonObject updated = null;
+        String updatedSha1 = null;
+        List<String> mojangChanges = new ArrayList<>();
+        Boolean assetsMapToResources = null;
+        Path settingsPath = this.getRoot().resolve("instance.json");
+        try (BufferedReader reader = Files.newBufferedReader(settingsPath, StandardCharsets.UTF_8)) {
+            JsonObject settings = Gsons.DEFAULT.fromJson(reader, JsonObject.class);
+            if (settings != null && settings.has("libraries") && settings.get("libraries").isJsonArray()
+                && settings.has("launcher") && settings.get("launcher").isJsonObject()) {
+                setValues(Gsons.DEFAULT.fromJson(settings, MinecraftVersion.class));
+                this.launcher.minecraftVersionSha1 = Gsons.DEFAULT.fromJson(
+                    settings.getAsJsonObject("launcher").get("minecraftVersionSha1"), String.class);
+                installed = settings;
+            }
+        } catch (IOException | JsonParseException e) {
+            LogManager.logStackTrace("Could not read instance Minecraft metadata before launch", e, false);
+        }
+
+        if (!offline && installed != null) {
+            progressDialog.setLabel(GetText.tr("Checking for Minecraft updates"));
+            try {
+                VersionManifestVersion revision = MinecraftManager.getMojangVersion(id);
+                String installedSha1 = this.launcher.minecraftVersionSha1;
+                if (revision != null && revision.sha1 != null && !revision.sha1.equals(installedSha1)) {
+                    JsonObject latest = MinecraftManager.getMojangVersionDefinition(revision);
+                    JsonObject previous = MinecraftManager.getPreviousMojangDefinition(id, installedSha1, time);
+                    boolean hasLoader = launcher.loaderVersion != null;
+                    JsonObject changes = MinecraftVersionUpdates.changes(installed, previous, latest, hasLoader,
+                        name -> !hasLoader || !launcher.loaderVersion.isLegacyFabric()
+                            || LegacyFabricLoader.acceptsMinecraftLibrary(id, name), mojangChanges::add);
+                    JsonObject effective = installed.deepCopy();
+                    MinecraftVersionUpdates.apply(effective, changes);
+                    setValues(Gsons.DEFAULT.fromJson(effective, MinecraftVersion.class));
+                    updated = changes;
+                    updatedSha1 = revision.sha1;
+                }
+            } catch (IOException | JsonParseException e) {
+                LogManager.logStackTrace("Could not check for Minecraft updates for " + id, e, false);
+            }
+        }
+
         PerformanceManager.start();
         OkHttpClient httpClient = Network.createProgressClient(progressDialog);
 
@@ -444,6 +474,23 @@ public class Instance extends MinecraftVersion implements ModManagement {
             if (clientDownload.needToDownload()) {
                 progressDialog.setTotalBytes(this.downloads.client.size);
                 clientDownload.downloadFile();
+                if (clientDownload.needToDownload()) {
+                    throw new IOException("Minecraft client download could not be verified");
+                }
+            }
+
+            if (logging != null && logging.client != null && logging.client.file != null) {
+                LoggingFile file = logging.client.file;
+                com.atlauncher.network.Download config = com.atlauncher.network.Download.build().setUrl(file.url)
+                    .hash(file.sha1).size(file.size).downloadTo(logging.client.getLogFile()).withHttpClient(httpClient);
+                if (config.needToDownload()) {
+                    progressDialog.setLabel(GetText.tr("Downloading Logging Client"));
+                    progressDialog.setTotalBytes(file.size);
+                    config.downloadFile();
+                    if (config.needToDownload()) {
+                        throw new IOException("Minecraft logging configuration download could not be verified");
+                    }
+                }
             }
 
             progressDialog.doneTask();
@@ -530,6 +577,12 @@ public class Instance extends MinecraftVersion implements ModManagement {
         progressDialog.setTotalBytes(smallLibrariesPool.totalSize());
 
         smallLibrariesPool.downloadAll();
+        if (smallLibrariesPool.any()) {
+            LogManager.error("Failed to download required libraries for " + this.launcher.name);
+            PerformanceManager.end("Downloading Libraries");
+            PerformanceManager.end();
+            return false;
+        }
 
         progressDialog.doneTask();
         PerformanceManager.end("Downloading Libraries");
@@ -590,6 +643,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
                     progressDialog.setTotalBytes(smallPool.totalSize());
 
                     smallPool.downloadAll();
+                    if (smallPool.any()) {
+                        throw new IOException("Minecraft Java runtime download could not be verified");
+                    }
 
                     // write out the version file (theres also a .sha1 file created, but we're not
                     // doing that)
@@ -599,6 +655,11 @@ public class Instance extends MinecraftVersion implements ModManagement {
                     // + ".sha1"), runtimeToDownload.version.name.getBytes(StandardCharsets.UTF_8));
                 } catch (IOException e) {
                     LogManager.logStackTrace("Failed to download Java runtime", e);
+                    if (updated != null && updated.has("javaVersion") && launcher.javaRuntimeOverride == null) {
+                        PerformanceManager.end("Java Runtime");
+                        PerformanceManager.end();
+                        return false;
+                    }
                 }
             }
         }
@@ -609,9 +670,20 @@ public class Instance extends MinecraftVersion implements ModManagement {
         PerformanceManager.start("Organising Resources 1");
         progressDialog.setLabel(GetText.tr("Organising Resources"));
 
-        AssetIndex index = com.atlauncher.network.Download.build().setUrl(assetIndex.url).hash(assetIndex.sha1)
+        com.atlauncher.network.Download assetIndexDownload = com.atlauncher.network.Download.build()
+            .setUrl(assetIndex.url).hash(assetIndex.sha1)
             .size(assetIndex.size).downloadTo(FileSystem.RESOURCES_INDEXES.resolve(assetIndex.id + ".json"))
-            .withHttpClient(httpClient).asClass(AssetIndex.class);
+            .withHttpClient(httpClient);
+        AssetIndex index = assetIndexDownload.asClass(AssetIndex.class);
+        if (updated != null && updated.has("assetIndex")) {
+            if (index == null || assetIndexDownload.needToDownload()) {
+                LogManager.error("Minecraft asset index download could not be verified");
+                PerformanceManager.end("Organising Resources 1");
+                PerformanceManager.end();
+                return false;
+            }
+            assetsMapToResources = index.mapToResources;
+        }
 
         DownloadPool pool = new DownloadPool();
 
@@ -636,6 +708,12 @@ public class Instance extends MinecraftVersion implements ModManagement {
             progressDialog.setTotalBytes(smallPool.totalSize());
 
             smallPool.downloadAll();
+            if (updated != null && updated.has("assetIndex") && smallPool.any()) {
+                LogManager.error("Minecraft asset downloads could not be verified");
+                PerformanceManager.end("Organising Resources 1");
+                PerformanceManager.end();
+                return false;
+            }
         }
         PerformanceManager.end("Organising Resources 1");
 
@@ -780,6 +858,10 @@ public class Instance extends MinecraftVersion implements ModManagement {
         progressDialog.doneTask();
 
         PerformanceManager.end();
+
+        this.setLastPlayed(Instant.now());
+        this.incrementNumberOfPlays();
+        this.saveLaunchState(installed, updated, updatedSha1, assetsMapToResources, mojangChanges);
         return true;
     }
 
@@ -881,8 +963,17 @@ public class Instance extends MinecraftVersion implements ModManagement {
             GetText.tr("Preparing For Launch"));
         prepareDialog.addThread(new Thread(() -> {
             LogManager.info("Preparing for launch!");
-            prepareDialog.setReturnValue(prepareForLaunch(prepareDialog, nativesTempDir, lwjglNativesTempDir));
-            prepareDialog.close();
+            MinecraftVersion previousVersion = new Instance(this);
+            boolean prepared = false;
+            try {
+                prepared = prepareForLaunch(prepareDialog, nativesTempDir, lwjglNativesTempDir, offline);
+                prepareDialog.setReturnValue(prepared);
+            } finally {
+                if (!prepared) {
+                    setValues(previousVersion);
+                }
+                prepareDialog.close();
+            }
         }));
         prepareDialog.start();
 
@@ -958,9 +1049,10 @@ public class Instance extends MinecraftVersion implements ModManagement {
                     }
                 }
 
-                Process process = MCLauncher.launch(account, this, nativesTempDir,
+                MCLauncher.LaunchResult launch = MCLauncher.launch(account, this, nativesTempDir,
                     LWJGLManager.shouldUseLegacyLWJGL(this) ? lwjglNativesTempDir : null,
                     wrapperCommand, username);
+                Process process = launch.process;
 
                 if (process == null) {
                     Analytics.trackEvent(AnalyticsEvent.forInstanceLaunchFailed(this, offline, "no_process"));
@@ -987,80 +1079,47 @@ public class Instance extends MinecraftVersion implements ModManagement {
                 }
 
                 App.launcher.showKillMinecraft(process);
-                InputStream is = process.getInputStream();
-                InputStreamReader isr = new InputStreamReader(is, StandardCharsets.UTF_8);
-                StringBuilder sb = new StringBuilder();
-                BufferedReader br = new BufferedReader(isr);
-                String line;
                 int detectedError = 0;
                 boolean crashedWithoutKnownResolution = false;
-
-                String replaceUUID = account.uuid.replace("-", "");
-
-                while ((line = br.readLine()) != null) {
-                    if (line.contains("java.lang.OutOfMemoryError")
-                        || line.contains("There is insufficient memory for the Java Runtime Environment")) {
-                        detectedError = MinecraftError.OUT_OF_MEMORY;
-                    }
-
-                    if (line.contains("java.util.ConcurrentModificationException")
-                        && Utils.matchVersion(this.id, "1.6", true, true)) {
-                        detectedError = MinecraftError.CONCURRENT_MODIFICATION_ERROR_1_6;
-                    }
-
-                    if (line.contains(
-                        "has been compiled by a more recent version of the Java Runtime (class file version 60.0)")) {
-                        detectedError = MinecraftError.NEED_TO_USE_JAVA_16_OR_NEWER;
-                    }
-
-                    if (line.contains(
-                        "has been compiled by a more recent version of the Java Runtime (class file version 61.0)")) {
-                        detectedError = MinecraftError.NEED_TO_USE_JAVA_17_OR_NEWER;
-                    }
-
-                    if (line.contains(
-                        "class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class")) {
-                        detectedError = MinecraftError.USING_NEWER_JAVA_THAN_8;
-                    }
-
-                    if (line.contains("Crash report saved to") || line.contains("Minecraft Crash Report")) {
-                        crashedWithoutKnownResolution = true;
-                    }
-
-                    if (!LogManager.showDebug) {
-                        line = line.replaceAll(account.minecraftUsername, "**MINECRAFTUSERNAME**");
-                        line = line.replaceAll(account.username, "**MINECRAFTUSERNAME**");
-                        line = line.replaceAll(account.uuid, "**UUID**");
-                        line = line.replaceAll(replaceUUID, "**UUID**");
-                        line = line.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "**IPADDRESS**");
-                    }
-
-                    if (account.getAccessToken() != null) {
-                        line = line.replaceAll(account.getAccessToken(), "**ACCESSTOKEN**");
-                    }
-
-                    if (line.contains("log4j:")) {
-                        try {
-                            // start of a new event so clear string builder
-                            if (line.contains("<log4j:Event>")) {
-                                sb.setLength(0);
-                            }
-
-                            sb.append(line);
-
-                            // end of the xml object so parse it
-                            if (line.contains("</log4j:Event>")) {
-                                LogManager.minecraftLog4j(sb.toString());
-                                sb.setLength(0);
-                            }
-
-                            continue;
-                        } catch (Exception e) {
-                            // ignored
+                int exitValue;
+                try (MinecraftLog log = new MinecraftLog(this, account, username, launch.javaVersion);
+                    BufferedReader br = new BufferedReader(new InputStreamReader(process.getInputStream(),
+                        StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        if (line.contains("java.lang.OutOfMemoryError")
+                            || line.contains("There is insufficient memory for the Java Runtime Environment")) {
+                            detectedError = MinecraftError.OUT_OF_MEMORY;
                         }
-                    }
 
-                    LogManager.minecraft(line);
+                        if (line.contains("java.util.ConcurrentModificationException")
+                            && Utils.matchVersion(this.id, "1.6", true, true)) {
+                            detectedError = MinecraftError.CONCURRENT_MODIFICATION_ERROR_1_6;
+                        }
+
+                        if (line.contains(
+                            "has been compiled by a more recent version of the Java Runtime (class file version 60.0)")) {
+                            detectedError = MinecraftError.NEED_TO_USE_JAVA_16_OR_NEWER;
+                        }
+
+                        if (line.contains(
+                            "has been compiled by a more recent version of the Java Runtime (class file version 61.0)")) {
+                            detectedError = MinecraftError.NEED_TO_USE_JAVA_17_OR_NEWER;
+                        }
+
+                        if (line.contains(
+                            "class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class")) {
+                            detectedError = MinecraftError.USING_NEWER_JAVA_THAN_8;
+                        }
+
+                        if (line.contains("Crash report saved to") || line.contains("Minecraft Crash Report")) {
+                            crashedWithoutKnownResolution = true;
+                        }
+
+                        log.accept(line);
+                    }
+                    exitValue = process.waitFor();
+                    log.finish(exitValue);
                 }
                 MinecraftLaunchManager.minecraftClosed(this);
                 App.launcher.hideKillMinecraft();
@@ -1068,12 +1127,6 @@ public class Instance extends MinecraftVersion implements ModManagement {
                     App.launcher.getParent().setVisible(true);
                 }
                 long end = System.currentTimeMillis();
-                int exitValue = 0; // Assume we exited fine
-                try {
-                    exitValue = process.exitValue(); // Try to get the real exit value
-                } catch (IllegalThreadStateException e) {
-                    process.destroy(); // Kill the process
-                }
                 if (!App.settings.keepLauncherOpen) {
                     App.console.setVisible(false); // Hide the console to pretend we've closed
                 }
@@ -1146,10 +1199,6 @@ public class Instance extends MinecraftVersion implements ModManagement {
                 }
             }
         });
-
-        this.setLastPlayed(Instant.now());
-        this.incrementNumberOfPlays();
-        this.save();
 
         launcherThread.start();
         return true;
@@ -1261,6 +1310,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
             LogManager.logStackTrace("Failed to create export directory", e);
             return new Pair<>(null, null);
         }
+
+        overrides = overrides.stream().filter(path -> !InstanceMetadataRepository.isMetadataFile(path))
+            .collect(Collectors.toList());
 
         if (format == InstanceExportFormat.CURSEFORGE) {
             return exportAsCurseForgeZip(name, version, author, saveTo, overrides);
@@ -2017,19 +2069,57 @@ public class Instance extends MinecraftVersion implements ModManagement {
         this.launcher.wrapNotes = shouldWrapNotes;
     }
 
-    @
-        Override
+    @Override
     public boolean shouldWrapNotes() {
         return this.launcher.wrapNotes;
     }
 
     @Override
-    public void save() {
-        try (OutputStreamWriter fileWriter = new OutputStreamWriter(
-            Files.newOutputStream(this.getRoot().resolve("instance.json")), StandardCharsets.UTF_8)) {
-            Gsons.DEFAULT.toJson(this, fileWriter);
-        } catch (JsonIOException | IOException e) {
+    public synchronized void save() {
+        try {
+            InstanceMetadataRepository.save(this);
+        } catch (JsonParseException | IOException e) {
             LogManager.logStackTrace(e);
+        }
+    }
+
+    private synchronized void saveLaunchState(JsonObject installed, JsonObject updated,
+        String updatedSha1, Boolean assetsMapToResources, List<String> mojangChanges) {
+        try {
+            boolean applied = InstanceMetadataRepository.updateLaunchState(getRoot(), settings -> {
+                JsonObject launcherSettings = settings.getAsJsonObject("launcher");
+                boolean applyUpdate = updated != null
+                    && Objects.equals(installed.getAsJsonObject("launcher").get("minecraftVersionSha1"),
+                        launcherSettings.get("minecraftVersionSha1"))
+                    && updated.keySet().stream().allMatch(field -> Objects.equals(installed.get(field), settings.get(field)));
+                if (applyUpdate) {
+                    MinecraftVersionUpdates.apply(settings, updated);
+                    launcherSettings.addProperty("minecraftVersionSha1", updatedSha1);
+                }
+                if (assetsMapToResources != null && applyUpdate) {
+                    if (!Objects.equals(launcherSettings.get("assetsMapToResources"),
+                        Gsons.DEFAULT.toJsonTree(assetsMapToResources))) {
+                        mojangChanges.add("Updated launcher.assetsMapToResources to " + assetsMapToResources);
+                    }
+                    launcherSettings.addProperty("assetsMapToResources", assetsMapToResources);
+                }
+                launcherSettings.add("lastPlayed", Gsons.DEFAULT.toJsonTree(this.launcher.lastPlayed));
+                launcherSettings.addProperty("numPlays", this.launcher.numPlays);
+                return applyUpdate;
+            });
+            if (applied) {
+                String previousSha1 = Optional.ofNullable(this.launcher.minecraftVersionSha1).orElse("unset");
+                this.launcher.minecraftVersionSha1 = updatedSha1;
+                String logPrefix = "[Mojang] " + this.getName() + " (Minecraft " + this.id + ") - ";
+                LogManager.info(logPrefix + "Updated definition SHA-1 from " + previousSha1 + " to " + updatedSha1);
+                mojangChanges.forEach(change -> LogManager.info(logPrefix + change));
+            }
+        } catch (IOException | JsonParseException e) {
+            LogManager.logStackTrace("Could not save instance launch state", e, false);
+        } finally {
+            if (assetsMapToResources != null) {
+                this.launcher.assetsMapToResources = assetsMapToResources;
+            }
         }
     }
 
@@ -2381,9 +2471,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
             final ProgressDialog<Void> dialog = new ProgressDialog<>(GetText.tr("Cloning Instance"), 0,
                 GetText.tr("Cloning Instance. Please wait..."), null, App.launcher.getParent());
             dialog.addThread(new Thread(() -> {
-                InstanceManager.cloneInstance(this, newName);
+                boolean cloned = InstanceManager.cloneInstance(this, newName);
                 dialog.close();
-                App.TOASTER.pop(GetText.tr("Cloned Instance Successfully"));
+                App.TOASTER.pop(cloned ? GetText.tr("Cloned Instance Successfully") : GetText.tr("Failed to clone instance"));
             }));
             dialog.start();
         } else if (clonedName == null || clonedName.isEmpty()) {
@@ -3553,20 +3643,20 @@ public class Instance extends MinecraftVersion implements ModManagement {
         ModrinthFile fileToDownload = Optional.ofNullable(file).orElse(version.getPrimaryFile());
         Type modType = getTypeFromModrinthMod(mod, version, installType);
 
-        Path downloadLocation = FileSystem.DOWNLOADS.resolve(fileToDownload.filename);
+        Path downloadLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, fileToDownload.filename);
         Path finalLocation;
         switch (modType) {
             case datapack:
-                finalLocation = this.getRoot().resolve("datapacks").resolve(fileToDownload.filename);
+                finalLocation = FileUtils.resolveInside(this.getRoot().resolve("datapacks"), fileToDownload.filename);
                 break;
             case shaderpack:
-                finalLocation = this.getRoot().resolve("shaderpacks").resolve(fileToDownload.filename);
+                finalLocation = FileUtils.resolveInside(this.getRoot().resolve("shaderpacks"), fileToDownload.filename);
                 break;
             case resourcepack:
-                finalLocation = this.getRoot().resolve("resourcepacks").resolve(fileToDownload.filename);
+                finalLocation = FileUtils.resolveInside(this.getRoot().resolve("resourcepacks"), fileToDownload.filename);
                 break;
             default:
-                finalLocation = this.getRoot().resolve("mods").resolve(fileToDownload.filename);
+                finalLocation = FileUtils.resolveInside(this.getRoot().resolve("mods"), fileToDownload.filename);
                 break;
         }
         // find mods with the same Modrinth id
@@ -3724,9 +3814,10 @@ public class Instance extends MinecraftVersion implements ModManagement {
         ModrinthFile fileToDownload = version.getPrimaryFile();
         String modFileNameInSystem = mod.disabled ? fileToDownload.filename + ".disabled" : fileToDownload.filename;
 
-        Path downloadLocation = FileSystem.DOWNLOADS.resolve(fileToDownload.filename);
+        Path downloadLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, fileToDownload.filename);
         Path oldLocation = mod.getActualFile(this).toPath();
-        Path finalLocation = mod.getFile((ModManagement) this).toPath().resolveSibling(modFileNameInSystem);
+        Path finalLocation = FileUtils.resolveInside(mod.getFile((ModManagement) this).toPath().getParent(),
+            modFileNameInSystem);
         com.atlauncher.network.Download download = com.atlauncher.network.Download.build().setUrl(fileToDownload.url)
             .downloadTo(downloadLocation).withHttpClient(progressClient)
             .withModrinthDownloadMetadata(ModrinthDownloadMetadata.from(ModrinthDownloadMetadata.Reason.UPDATE,

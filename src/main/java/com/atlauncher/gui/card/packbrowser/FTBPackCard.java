@@ -66,18 +66,23 @@ public class FTBPackCard extends JPanel implements RelocalizationListener {
         RelocalizationManager.addListener(this);
 
         String imageUrl = null;
+        String revision = null;
         if (pack.art != null) {
             Optional<FTBPackArt> art = pack.art.stream()
                     .filter(a -> a.type == FTBPackArtType.LOGO || a.type == FTBPackArtType.SQUARE)
                     .sorted(Comparator.comparingInt((FTBPackArt a) -> a.updated).reversed()).findFirst();
             if (art.isPresent()) {
                 imageUrl = art.get().url;
+                revision = art.get().sha1;
+                if ((revision == null || revision.isEmpty()) && art.get().updated > 0) {
+                    revision = String.valueOf(art.get().updated);
+                }
             }
         }
 
         JSplitPane splitter = new JSplitPane();
 
-        BackgroundImageLabel imageLabel = new BackgroundImageLabel(imageUrl, 150, 150);
+        BackgroundImageLabel imageLabel = new BackgroundImageLabel(imageUrl, 150, 150, revision);
         imageLabel.setPreferredSize(new Dimension(300, 150));
         imageLabel.setHorizontalAlignment(SwingConstants.CENTER);
         splitter.setLeftComponent(imageLabel);

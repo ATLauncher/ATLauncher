@@ -90,6 +90,7 @@ import com.atlauncher.Network;
 import com.atlauncher.constants.Constants;
 import com.atlauncher.data.minecraft.ExtractRule;
 import com.atlauncher.managers.LogManager;
+import com.atlauncher.repository.impl.InstanceMetadataRepository;
 import com.atlauncher.network.NetworkClient;
 import com.google.gson.reflect.TypeToken;
 
@@ -926,7 +927,8 @@ public class Utils {
         return (dir, name) -> {
             File instanceDir = new File(dir, name);
             if (instanceDir.isDirectory()) {
-                return new File(instanceDir, "instance.json").exists();
+                return new File(instanceDir, InstanceMetadataRepository.PRIMARY).exists()
+                    || new File(instanceDir, InstanceMetadataRepository.BACKUP).isFile();
             }
             return false;
         };

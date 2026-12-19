@@ -74,6 +74,7 @@ import com.atlauncher.data.ftb.FTBPackArt;
 import com.atlauncher.data.ftb.FTBPackArtType;
 import com.atlauncher.data.ftb.FTBPackManifest;
 import com.atlauncher.data.ftb.FTBPackVersionManifest;
+import com.atlauncher.data.ftb.FTBPackVersionManifestFile;
 import com.atlauncher.data.ftb.FTBPackVersionManifestFileType;
 import com.atlauncher.data.ftb.FTBPackVersionManifestMod;
 import com.atlauncher.data.ftb.FTBPackVersionManifestTarget;
@@ -138,6 +139,7 @@ import com.atlauncher.network.ErrorReporting;
 import com.atlauncher.network.GraphqlClient;
 import com.atlauncher.network.NetworkClient;
 import com.atlauncher.network.analytics.AnalyticsEvent;
+import com.atlauncher.repository.impl.InstanceMetadataRepository;
 import com.atlauncher.utils.ArchiveUtils;
 import com.atlauncher.utils.CurseForgeApi;
 import com.atlauncher.utils.FTBApi;
@@ -195,6 +197,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
     public Loader loader;
     public com.atlauncher.data.json.Version packVersion;
     public VersionManifestVersion minecraftVersionManifest = null;
+    private String minecraftVersionSha1;
     public MinecraftVersion minecraftVersion;
 
     public List<Mod> allMods;
@@ -540,7 +543,9 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         fireSubProgressUnknown();
 
         Path serverPackExtractedPath = this.temp.resolve("serverpack");
-        ArchiveUtils.extract(serverPackFile, serverPackExtractedPath);
+        if (!ArchiveUtils.extract(serverPackFile, serverPackExtractedPath)) {
+            throw new IOException("Failed to extract " + serverPackFile);
+        }
         Files.delete(serverPackFile);
 
         File[] directories = serverPackExtractedPath.toFile()
@@ -1000,7 +1005,9 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
                 CurseForgeManifest.class);
         curseForgeExtractedPath = this.temp.resolve("curseforgeimport");
 
-        ArchiveUtils.extract(manifestFile, curseForgeExtractedPath);
+        if (!ArchiveUtils.extract(manifestFile, curseForgeExtractedPath)) {
+            throw new IOException("Failed to extract " + manifestFile);
+        }
         Files.delete(manifestFile);
 
         generatePackVersionFromCurseForgeManifest();
@@ -1043,7 +1050,9 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         fireSubProgressUnknown();
 
         modrinthExtractedPath = this.temp.resolve("modrinthimport");
-        ArchiveUtils.extract(manifestFile, modrinthExtractedPath);
+        if (!ArchiveUtils.extract(manifestFile, modrinthExtractedPath)) {
+            throw new IOException("Failed to extract " + manifestFile);
+        }
 
         try (InputStreamReader fileReader = new InputStreamReader(
                 Files.newInputStream(modrinthExtractedPath.resolve("modrinth.index.json")),
@@ -2013,17 +2022,27 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         fireSubProgressUnknown();
 
         minecraftVersionManifest = MinecraftManager.getMinecraftVersion(this.packVersion.getMinecraft());
+        Path definitionPath = FileSystem.MINECRAFT_VERSIONS_JSON.resolve(minecraftVersionManifest.id + ".json");
 
         this.minecraftVersion = com.atlauncher.network.Download.build()
                 .setUrl(minecraftVersionManifest.url).hash(minecraftVersionManifest.sha1)
                 .size(minecraftVersionManifest.size)
-                .downloadTo(FileSystem.MINECRAFT_VERSIONS_JSON.resolve(minecraftVersionManifest.id + ".json"))
+                .downloadTo(definitionPath)
                 .asClass(MinecraftVersion.class);
 
         if (this.minecraftVersion == null) {
             LogManager.error("Failed to download Minecraft json.");
             this.cancel(true);
             return;
+        }
+
+        if (!this.isServer) {
+            try {
+                this.minecraftVersionSha1 = MinecraftManager.rememberInstalledMojangRevision(definitionPath,
+                    minecraftVersionManifest.sha1);
+            } catch (IOException e) {
+                LogManager.logStackTrace("Could not save the installed Minecraft version definition", e, false);
+            }
         }
 
         hideSubProgressBar();
@@ -2404,7 +2423,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         }
     }
 
-    private void saveInstanceJson() {
+    private void saveInstanceJson() throws IOException {
         Instance instance = new Instance(this.minecraftVersion);
         instance.ROOT = this.root;
         InstanceLauncher instanceLauncher;
@@ -2422,6 +2441,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         instance.arguments = this.arguments;
 
         instanceLauncher.loaderVersion = this.loaderVersion;
+        instanceLauncher.minecraftVersionSha1 = this.minecraftVersionSha1;
 
         if (!changingLoader) {
             instanceLauncher.name = this.name;
@@ -2506,7 +2526,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
 
         instance.launcher = instanceLauncher;
 
-        instance.save();
+        InstanceMetadataRepository.save(instance);
 
         InstanceManager.updateInstance(instance);
 
@@ -2521,7 +2541,8 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
             Path memorySettingsJson = this.root.resolve("config/memorysettings.json");
             if (Files.exists(memorySettingsJson)) {
                 JsonObject memorySettingsJsonObject = Gsons.DEFAULT
-                        .fromJson(new String(Files.readAllBytes(memorySettingsJson)), JsonObject.class);
+                        .fromJson(new String(Files.readAllBytes(memorySettingsJson), StandardCharsets.UTF_8),
+                                JsonObject.class);
                 if (memorySettingsJsonObject.has("minimumClient")) {
                     JsonObject minimumClientObject = memorySettingsJsonObject.getAsJsonObject("minimumClient");
                     if (minimumClientObject.has("minimumClient")) {
@@ -2706,22 +2727,9 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
     }
 
     private void addMinecraftArguments() {
-        // older MC versions
-        if (this.minecraftVersion.minecraftArguments != null) {
-            this.arguments.game.addAll(Arrays.stream(this.minecraftVersion.minecraftArguments.split(" "))
-                    .map(arg -> new ArgumentRule(null, arg)).collect(Collectors.toList()));
-        }
-
-        // newer MC versions
-        if (this.minecraftVersion.arguments != null) {
-            if (this.minecraftVersion.arguments.game != null && !this.minecraftVersion.arguments.game.isEmpty()) {
-                this.arguments.game.addAll(this.minecraftVersion.arguments.game);
-            }
-
-            if (this.minecraftVersion.arguments.jvm != null && !this.minecraftVersion.arguments.jvm.isEmpty()) {
-                this.arguments.jvm.addAll(this.minecraftVersion.arguments.jvm);
-            }
-        }
+        Arguments base = this.minecraftVersion.getBaseArguments();
+        this.arguments.game.addAll(base.game);
+        this.arguments.jvm.addAll(base.jvm);
     }
 
     protected void downloadResources() throws Exception {
@@ -3172,7 +3180,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
 
         this.selectedMods.stream().filter(mod -> mod.download != DownloadType.browser).forEach(mod -> {
             com.atlauncher.network.Download download = new com.atlauncher.network.Download()
-                    .setUrl(mod.getDownloadUrl()).downloadTo(FileSystem.DOWNLOADS.resolve(mod.getFile()))
+                    .setUrl(mod.getDownloadUrl()).downloadTo(FileUtils.resolveInside(FileSystem.DOWNLOADS, mod.getFile()))
                     .size(mod.filesize).withInstanceInstaller(this)
                     .withModrinthDownloadMetadata(ModrinthDownloadMetadata.from(
                             ModrinthDownloadMetadata.Reason.MODPACK, this.minecraftVersion.id, this.loaderVersion,
@@ -3472,37 +3480,28 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
             fireSubProgressUnknown();
             fireTask(GetText.tr("Calculating Files To Download"));
 
-            List<com.atlauncher.network.Download> filesToDownload = ftbPackVersionManifest.files.parallelStream()
-                    .filter(f -> f.type != FTBPackVersionManifestFileType.MOD).map(file -> {
-                        overridePaths.add(file.getPath() + file.name);
-
-                        com.atlauncher.network.Download download = com.atlauncher.network.Download.build()
-                                .setUrl(file.url).size((long) file.size).hash(file.sha1).ignoreFailures()
-                                .downloadTo(root.resolve(file.getPath() + file.name))
-                                .withInstanceInstaller(this).withHttpClient(Network.createProgressClient(this));
-
-                        return download;
-                    }).collect(Collectors.toList());
+            // Build the plan on one thread; overridePaths is an ArrayList.
+            // The pool performs the actual checks and downloads concurrently.
+            OkHttpClient httpClient = Network.createProgressClient(this);
+            DownloadPool pool = new DownloadPool();
+            for (FTBPackVersionManifestFile file : ftbPackVersionManifest.files) {
+                if (file.type == FTBPackVersionManifestFileType.MOD) {
+                    continue;
+                }
+                String path = file.getPath() + file.name;
+                overridePaths.add(path);
+                pool.add(com.atlauncher.network.Download.build().setUrl(file.url).size((long) file.size)
+                        .hash(file.sha1).ignoreFailures().downloadTo(FileUtils.resolveInside(root, path))
+                        .withInstanceInstaller(this).withHttpClient(httpClient));
+            }
 
             fireTask(GetText.tr("Creating Config Directories"));
-
-            ftbPackVersionManifest.files.stream()
-                    .filter(f -> f.type != FTBPackVersionManifestFileType.MOD)
-                    .map(file -> root.resolve(file.getPath()))
-                    .forEach(path -> {
-                        if (!Files.exists(path)) {
-                            try {
-                                Files.createDirectories(path);
-                            } catch (IOException e) {
-                                LogManager.logStackTrace(e);
-                            }
-                        }
-                    });
+            for (Path directory : pool.stream().map(download -> download.to.getParent()).distinct()
+                    .collect(Collectors.toList())) {
+                Files.createDirectories(directory);
+            }
 
             fireTask(GetText.tr("Downloading Configs"));
-
-            DownloadPool pool = new DownloadPool();
-            pool.addAll(filesToDownload);
 
             DownloadPool smallPool = pool.downsize();
 
@@ -3551,8 +3550,12 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
             fireTask(GetText.tr("Extracting Configs"));
 
             Path configsExtractedPath = this.temp.resolve("configs");
-            ArchiveUtils.extract(configs.toPath(), this.root);
-            ArchiveUtils.extract(configs.toPath(), configsExtractedPath);
+            if (!ArchiveUtils.extract(configs.toPath(), this.root)) {
+                throw new IOException("Failed to extract " + configs.toPath());
+            }
+            if (!ArchiveUtils.extract(configs.toPath(), configsExtractedPath)) {
+                throw new IOException("Failed to extract " + configs.toPath());
+            }
             Utils.delete(configs);
 
             // Read the config files and add them to the override paths
@@ -4450,25 +4453,36 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
     }
 
     @Override
-    public void setTotalBytes(long bytes) {
+    public synchronized void setTotalBytes(long bytes) {
         this.downloadedBytes = 0L;
         this.totalBytes = bytes;
         this.updateProgressBar();
     }
 
     @Override
-    public void addDownloadedBytes(long bytes) {
+    public synchronized void addDownloadedBytes(long bytes) {
         this.downloadedBytes += bytes;
         this.updateProgressBar();
     }
 
     @Override
-    public void addBytesToDownload(long bytes) {
+    public synchronized void addBytesToDownload(long bytes) {
         this.totalBytes += bytes;
         this.updateProgressBar();
     }
 
+    private long lastProgressUpdate;
+
     private void updateProgressBar() {
+        // Network callbacks run for each buffer, often concurrently. Count every
+        // byte but only format and enqueue intermediate UI updates at 10 Hz.
+        long now = System.nanoTime();
+        if (downloadedBytes > 0 && downloadedBytes != totalBytes
+                && now - lastProgressUpdate < TimeUnit.MILLISECONDS.toNanos(100)) {
+            return;
+        }
+        lastProgressUpdate = now;
+
         double progress;
         if (this.totalBytes > 0) {
             progress = (this.downloadedBytes / this.totalBytes) * 100.0;

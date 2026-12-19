@@ -261,7 +261,9 @@ public class ImportPackUtils {
             Path tmpDir = FileSystem.TEMP
                     .resolve("multimcimport" + file.getName().toLowerCase(Locale.ENGLISH));
 
-            ArchiveUtils.extract(file.toPath(), tmpDir);
+            if (!ArchiveUtils.extract(file.toPath(), tmpDir)) {
+                return false;
+            }
 
             if (ArchiveUtils.archiveContainsFile(file.toPath(), "mmc-pack.json")) {
                 return loadMultiMCFormat(tmpDir);
@@ -320,7 +322,9 @@ public class ImportPackUtils {
                 LogManager.warn("Manifest is version " + manifest.manifestVersion + " which may be an issue!");
             }
 
-            ArchiveUtils.extract(file.toPath(), tmpDir);
+            if (!ArchiveUtils.extract(file.toPath(), tmpDir)) {
+                return false;
+            }
 
             InstanceInstallerDialog instanceInstallerDialog = new InstanceInstallerDialog(manifest, tmpDir);
             instanceInstallerDialog.setVisible(true);
@@ -378,7 +382,9 @@ public class ImportPackUtils {
                 LogManager.warn("Manifest is version " + manifest.formatVersion + " which may be an issue!");
             }
 
-            ArchiveUtils.extract(file.toPath(), tmpDir);
+            if (!ArchiveUtils.extract(file.toPath(), tmpDir)) {
+                return false;
+            }
 
             InstanceInstallerDialog instanceInstallerDialog = new InstanceInstallerDialog(manifest, tmpDir);
             instanceInstallerDialog.setVisible(true);

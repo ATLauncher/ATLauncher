@@ -17,24 +17,78 @@
  */
 package com.atlauncher.gui.components;
 
-import java.util.Optional;
+import java.awt.Rectangle;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.HierarchyEvent;
 
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
+import javax.swing.JViewport;
+import javax.swing.SwingUtilities;
+import javax.swing.event.ChangeListener;
 
 import com.atlauncher.utils.Utils;
 import com.atlauncher.workers.BackgroundImageWorker;
 
 public final class BackgroundImageLabel extends JLabel {
+    private final ChangeListener onScroll = event -> loadIfNear();
+    private JViewport viewport;
+    private Runnable pending;
+
     public BackgroundImageLabel(String url, int width, int height) {
+        this(url, width, height, null);
+    }
+
+    public BackgroundImageLabel(String url, int width, int height, String revision) {
         setIcon(Utils.getIconImage("/assets/image/no-icon.png"));
         setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 5));
-        setVisible(false);
+        if (url == null || url.trim().isEmpty()) {
+            return;
+        }
 
-        if (Optional.ofNullable(url).isPresent()) {
-            new BackgroundImageWorker(this, url, width, height).execute();
-        } else {
-            setVisible(true);
+        pending = () -> new BackgroundImageWorker(this, url, width, height, revision).execute();
+        addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) {
+                stopWatching();
+                if (pending != null && isShowing()) {
+                    viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, this);
+                    if (viewport != null) {
+                        viewport.addChangeListener(onScroll);
+                    }
+                    SwingUtilities.invokeLater(this::loadIfNear);
+                }
+            }
+        });
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent event) {
+                loadIfNear();
+            }
+        });
+    }
+
+    private void loadIfNear() {
+        if (pending == null || !isShowing() || getWidth() == 0 || getHeight() == 0) {
+            return;
+        }
+        if (viewport != null) {
+            // Preload roughly two rows in either direction, including when scrolling back up.
+            Rectangle nearby = viewport.getViewRect();
+            nearby.grow(0, 2 * getHeight());
+            if (!nearby.intersects(SwingUtilities.convertRectangle(getParent(), getBounds(), viewport.getView()))) {
+                return;
+            }
+        }
+        stopWatching();
+        pending.run();
+        pending = null;
+    }
+
+    private void stopWatching() {
+        if (viewport != null) {
+            viewport.removeChangeListener(onScroll);
+            viewport = null;
         }
     }
 }

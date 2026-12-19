@@ -28,6 +28,7 @@ import javax.annotation.Nonnull;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
+import com.atlauncher.App;
 import com.atlauncher.managers.LogManager;
 
 public final class ImagePanel extends JPanel {
@@ -43,14 +44,19 @@ public final class ImagePanel extends JPanel {
         this.setCursor(HAND);
         setPreferredSize(new Dimension(DEFAULT_WIDTH, DEFAULT_HEIGHT));
 
-        // Launch a separate thread to load the image
-        new Thread(() -> {
+        // Rebuilding the instances tab can create hundreds of cards at once.
+        App.TASKPOOL.execute(() -> {
             try {
-                setImage(imageToLoad.call());
+                Image loaded = imageToLoad.call();
+                SwingUtilities.invokeLater(() -> {
+                    if (image == null) {
+                        setImage(loaded);
+                    }
+                });
             } catch (Exception e) {
                 LogManager.error(e.getMessage());
             }
-        }).start();
+        });
     }
 
     public void setImage(@Nonnull Image img) {
@@ -59,7 +65,7 @@ public final class ImagePanel extends JPanel {
         this.setPreferredSize(
             new Dimension(
                 Math.min(image.getWidth(null), DEFAULT_WIDTH),
-                Math.min(image.getWidth(null), DEFAULT_HEIGHT)
+                Math.min(image.getHeight(null), DEFAULT_HEIGHT)
             )
         );
 

@@ -17,11 +17,7 @@
  */
 package com.atlauncher.data;
 
-import java.awt.Graphics2D;
-import java.awt.Image;
-import java.awt.RenderingHints;
 import java.awt.Window;
-import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
@@ -45,7 +41,6 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import javax.annotation.Nullable;
-import javax.imageio.ImageIO;
 import javax.swing.ImageIcon;
 import javax.swing.JFileChooser;
 import javax.swing.JOptionPane;
@@ -95,6 +90,7 @@ import com.atlauncher.utils.FileUtils;
 import com.atlauncher.utils.Hashing;
 import com.atlauncher.utils.ModrinthApi;
 import com.atlauncher.utils.OS;
+import com.atlauncher.utils.ThumbnailCache;
 import com.atlauncher.utils.Utils;
 import com.google.gson.JsonIOException;
 
@@ -559,22 +555,9 @@ public class Server implements ModManagement {
 
         if (customImage.exists()) {
             try {
-                BufferedImage img = ImageIO.read(customImage);
-                if (img != null) {
-                    // if a square image, then make it 300x150 (without stretching) centered
-                    if (img.getHeight(null) == img.getWidth(null)) {
-                        BufferedImage dimg = new BufferedImage(300, 150, BufferedImage.TYPE_INT_ARGB);
-
-                        Graphics2D g2d = dimg.createGraphics();
-                        g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                            RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                        g2d.drawImage(img, 75, 0, 150, 150, null);
-                        g2d.dispose();
-
-                        return new ImageIcon(dimg);
-                    }
-
-                    return new ImageIcon(img.getScaledInstance(300, 150, Image.SCALE_SMOOTH));
+                ImageIcon icon = ThumbnailCache.loadCard(customImage.toPath());
+                if (icon != null) {
+                    return icon;
                 }
             } catch (IOException e) {
                 LogManager.warn("Error creating scaled image from the custom image of server " + this.name
@@ -1089,17 +1072,17 @@ public class Server implements ModManagement {
         ModrinthFile fileToDownload = Optional.ofNullable(file).orElse(version.getPrimaryFile());
         Type modType = getTypeFromModrinthMod(project, version, installType);
 
-        Path downloadLocation = FileSystem.DOWNLOADS.resolve(fileToDownload.filename);
+        Path downloadLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, fileToDownload.filename);
         Path finalLocation;
         switch (modType) {
             case datapack:
-                finalLocation = this.getRoot().resolve("datapacks").resolve(fileToDownload.filename);
+                finalLocation = FileUtils.resolveInside(this.getRoot().resolve("datapacks"), fileToDownload.filename);
                 break;
             case plugins:
-                finalLocation = this.getRoot().resolve("plugins").resolve(fileToDownload.filename);
+                finalLocation = FileUtils.resolveInside(this.getRoot().resolve("plugins"), fileToDownload.filename);
                 break;
             default:
-                finalLocation = this.getRoot().resolve("mods").resolve(fileToDownload.filename);
+                finalLocation = FileUtils.resolveInside(this.getRoot().resolve("mods"), fileToDownload.filename);
                 break;
         }
         // find mods with the same Modrinth id
@@ -1488,9 +1471,10 @@ public class Server implements ModManagement {
         ModrinthFile fileToDownload = version.getPrimaryFile();
         String modFileNameInSystem = mod.disabled ? fileToDownload.filename + ".disabled" : fileToDownload.filename;
 
-        Path downloadLocation = FileSystem.DOWNLOADS.resolve(fileToDownload.filename);
+        Path downloadLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, fileToDownload.filename);
         Path oldLocation = mod.getActualFile(this).toPath();
-        Path finalLocation = mod.getFile((ModManagement) this).toPath().resolveSibling(modFileNameInSystem);
+        Path finalLocation = FileUtils.resolveInside(mod.getFile((ModManagement) this).toPath().getParent(),
+            modFileNameInSystem);
         com.atlauncher.network.Download download = com.atlauncher.network.Download.build().setUrl(fileToDownload.url)
             .downloadTo(downloadLocation).withHttpClient(progressClient)
             .withModrinthDownloadMetadata(ModrinthDownloadMetadata.from(ModrinthDownloadMetadata.Reason.UPDATE,

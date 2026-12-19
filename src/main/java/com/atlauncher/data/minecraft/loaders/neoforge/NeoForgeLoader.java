@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import com.atlauncher.FileSystem;
+import com.atlauncher.data.minecraft.loaders.ProcessorCache;
 import com.atlauncher.Gsons;
 import com.atlauncher.Network;
 import com.atlauncher.constants.Constants;
@@ -204,7 +205,7 @@ public class NeoForgeLoader implements Loader {
     public void runProcessors() {
         NeoForgeInstallProfile installProfile = this.getInstallProfile();
 
-        installProfile.processors.forEach(processor -> {
+        ProcessorCache.install(() -> installProfile.processors.forEach(processor -> {
             if (!instanceInstaller.isCancelled()) {
                 try {
                     processor.process(installProfile, this.tempDir, instanceInstaller);
@@ -214,7 +215,7 @@ public class NeoForgeLoader implements Loader {
                     instanceInstaller.cancel(true);
                 }
             }
-        });
+        }));
     }
 
     @Override

@@ -22,6 +22,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,6 +52,8 @@ import com.atlauncher.managers.LogManager;
 import com.atlauncher.managers.PerformanceManager;
 import com.atlauncher.utils.javafinder.JavaFinder;
 import com.atlauncher.utils.javafinder.JavaInfo;
+import com.sun.management.HotSpotDiagnosticMXBean;
+import com.sun.management.VMOption;
 
 import okhttp3.tls.Certificates;
 
@@ -166,6 +169,26 @@ public class Java {
         }
 
         return parseJavaVersionNumber(version) >= 8;
+    }
+
+    // Give back unused heap after installation without imposing a heap cap.
+    // Leave explicit JVM tuning and runtimes without writable options alone.
+    public static void configureHeapFreeRatios() {
+        try {
+            HotSpotDiagnosticMXBean bean = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+            if (bean == null) {
+                return;
+            }
+            VMOption min = bean.getVMOption("MinHeapFreeRatio");
+            VMOption max = bean.getVMOption("MaxHeapFreeRatio");
+            if (min.isWriteable() && max.isWriteable() && min.getOrigin() == VMOption.Origin.DEFAULT
+                    && max.getOrigin() == VMOption.Origin.DEFAULT) {
+                bean.setVMOption(min.getName(), "15");
+                bean.setVMOption(max.getName(), "30");
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // Optional HotSpot optimization.
+        }
     }
 
     public static String getPathToSystemJavaExecutable() {

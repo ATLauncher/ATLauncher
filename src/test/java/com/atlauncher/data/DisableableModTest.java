@@ -29,12 +29,29 @@ import java.util.Collections;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.atlauncher.data.curseforge.CurseForgeAttachment;
+import com.atlauncher.data.curseforge.CurseForgeProject;
 import com.atlauncher.network.Download;
 import com.atlauncher.utils.Hashing;
 
 class DisableableModTest {
     @TempDir
     Path root;
+
+    @Test
+    void usesFullLogoWhenCurseForgeThumbnailIsMissing() {
+        DisableableMod mod = new DisableableMod();
+        mod.curseForgeProject = new CurseForgeProject();
+        CurseForgeAttachment logo = new CurseForgeAttachment();
+        mod.curseForgeProject.logo = logo;
+        logo.url = "https://example.com/logo.png";
+
+        assertEquals(logo.url, mod.getIconUrl());
+        logo.thumbnailUrl = " ";
+        assertEquals(logo.url, mod.getIconUrl());
+        logo.thumbnailUrl = "https://example.com/thumbnail.png";
+        assertEquals(logo.thumbnailUrl, mod.getIconUrl());
+    }
 
     @Test
     void listsTrackedPluginsFromDisk() throws Exception {
