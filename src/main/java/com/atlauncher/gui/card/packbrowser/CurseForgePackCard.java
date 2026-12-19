@@ -69,7 +69,8 @@ public class CurseForgePackCard extends JPanel implements RelocalizationListener
 
         JSplitPane splitter = new JSplitPane();
 
-        BackgroundImageLabel imageLabel = new BackgroundImageLabel(imageUrl, 150, 150);
+        BackgroundImageLabel imageLabel = new BackgroundImageLabel(imageUrl, 150, 150,
+                attachment.filter(logo -> logo.id > 0).map(logo -> String.valueOf(logo.id)).orElse(null));
         imageLabel.setPreferredSize(new Dimension(300, 150));
         imageLabel.setHorizontalAlignment(SwingConstants.CENTER);
         splitter.setLeftComponent(imageLabel);

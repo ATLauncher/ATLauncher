@@ -17,8 +17,6 @@
  */
 package com.atlauncher.workers;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.concurrent.ExecutionException;
 
 import javax.swing.ImageIcon;
@@ -26,45 +24,36 @@ import javax.swing.JLabel;
 import javax.swing.SwingWorker;
 
 import com.atlauncher.FileSystem;
-import com.atlauncher.network.Download;
-import com.atlauncher.network.DownloadException;
-import com.atlauncher.utils.ThumbnailCache;
+import com.atlauncher.Network;
+
+import okhttp3.HttpUrl;
 
 public class BackgroundImageWorker extends SwingWorker<ImageIcon, Object> {
     private final JLabel label;
     private final String url;
     private final int width;
     private final int height;
+    private final String revision;
 
     public BackgroundImageWorker(JLabel label, String url, int width, int height) {
+        this(label, url, width, height, null);
+    }
+
+    public BackgroundImageWorker(JLabel label, String url, int width, int height, String revision) {
         this.label = label;
         this.url = url;
         this.width = width;
         this.height = height;
+        this.revision = revision;
     }
 
     @Override
     protected ImageIcon doInBackground() throws Exception {
-        if (url == null) {
+        if (url == null || HttpUrl.parse(url) == null) {
             return null;
         }
-
-        String filename = url.replaceAll("[^A-Za-z0-9]", "");
-        if (filename.isEmpty()) {
-            return null;
-        }
-
-        Path path = FileSystem.REMOTE_IMAGE_CACHE.resolve(filename);
-        if (!Files.exists(path)) {
-            Download download = Download.build().setUrl(url).ignoreFailures().downloadTo(path);
-            try {
-                download.downloadFile();
-            } catch (DownloadException ignored) {
-                // ignored
-            }
-        }
-
-        return Files.isRegularFile(path) ? ThumbnailCache.load(path, width, height) : null;
+        return new RemoteImageCache(FileSystem.REMOTE_IMAGE_CACHE, Network.CLIENT)
+                .load(url, revision, width, height);
     }
 
     @Override

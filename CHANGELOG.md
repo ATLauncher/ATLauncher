@@ -12,5 +12,6 @@ This changelog only contains the changes that are unreleased. For changes for in
 - When an instance becomes corrupt, attempt to recover it on launch [#878]
 - Issue where no thumbnail url is coming through for a pack causing an error to be thrown
 - Lower memory usage in a bunch of places, reducing overall memory use by up to 89% [#623]
+- Cache remote images to save on processing and memory usage [#623]
 
 ### Misc
