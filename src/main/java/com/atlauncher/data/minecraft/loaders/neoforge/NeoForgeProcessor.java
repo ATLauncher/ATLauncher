@@ -29,6 +29,7 @@ import java.util.jar.JarFile;
 
 import com.atlauncher.FileSystem;
 import com.atlauncher.annot.Json;
+import com.atlauncher.data.minecraft.loaders.ProcessorCache;
 import com.atlauncher.data.minecraft.loaders.ProcessorRunner;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.utils.Hashing;
@@ -185,7 +186,13 @@ public class NeoForgeProcessor {
             args.add(FileSystem.LIBRARIES.toFile().getAbsolutePath());
         }
 
-        ProcessorRunner.run(classpath, mainClass, args);
+        if (instanceInstaller.isServer || hasOutputs() || !installProfile.data.containsKey("INSTALLER")) {
+            ProcessorRunner.run(classpath, mainClass, args);
+        } else {
+            ProcessorCache.run("neoforge", installProfile.version,
+                    installProfile.data.get("INSTALLER").getValue(true, librariesDirectory),
+                    jar, this.args, classpath, mainClass, args);
+        }
     }
 
     public boolean needToRun(NeoForgeInstallProfile installProfile, File extractedDir,
@@ -234,7 +241,7 @@ public class NeoForgeProcessor {
                     LogManager.debug("Getting data with key of " + value.substring(1, value.length() - 1));
                     String valueDataItem = installProfile.data.get(value.substring(1, value.length() - 1))
                             .getValue(!instanceInstaller.isServer, librariesDirectory);
-                    if (dataItem == null || dataItem.isEmpty()) {
+                    if (valueDataItem == null || valueDataItem.isEmpty()) {
                         LogManager.error("Failed to process processor with jar " + this.jar
                                 + " as the output with value " + value + " doesn't have a corresponding data entry");
                         instanceInstaller.cancel(true);
@@ -246,7 +253,7 @@ public class NeoForgeProcessor {
                             ? valueDataItem.substring(1, valueDataItem.length() - 1)
                             : valueDataItem;
 
-                    LogManager.debug("Expecting " + sha1Hash + " to equal " + sha1Hash);
+                    LogManager.debug("Expecting " + sha1Hash + " to equal " + expectedHash);
                     if (!sha1Hash.equals(expectedHash)) {
                         Utils.delete(outputFile);
                         return true;
