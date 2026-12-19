@@ -18,16 +18,12 @@
 package com.atlauncher.utils;
 
 import java.io.File;
-import java.io.StringReader;
 import java.util.List;
-import java.util.Properties;
 
 import com.atlauncher.Gsons;
 import com.atlauncher.data.minecraft.metadata.FabricMod;
 import com.atlauncher.data.minecraft.metadata.MCMod;
-import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
-import com.moandjiezana.toml.Toml;
 
 public class InternalModMetadataUtils {
 
@@ -71,57 +67,4 @@ public class InternalModMetadataUtils {
 
         return null;
     }
-
-    public static JsonObject parseMcModInfoFile(String data) {
-        try {
-            return Gsons.DEFAULT.fromJson(data, JsonObject.class);
-        } catch (Exception ignored) {
-
-        }
-
-        return null;
-    }
-
-    public static JsonObject parseFabricModFile(String data) {
-        try {
-            return Gsons.DEFAULT.fromJson(data, JsonObject.class);
-        } catch (Exception ignored) {
-
-        }
-
-        return null;
-    }
-
-    public static JsonObject parseQuiltModFile(String data) {
-        try {
-            return Gsons.DEFAULT.fromJson(data, JsonObject.class);
-        } catch (Exception ignored) {
-
-        }
-
-        return null;
-    }
-
-    public static Toml parseModsTomlFile(String data) {
-        try {
-            return new Toml().read(data);
-        } catch (Exception ignored) {
-
-        }
-
-        return null;
-    }
-
-    public static Properties parseManifestMfFile(String data) {
-        try {
-            Properties props = new Properties();
-            props.load(new StringReader(data));
-            return props;
-        } catch (Exception ignored) {
-
-        }
-
-        return null;
-    }
-
 }

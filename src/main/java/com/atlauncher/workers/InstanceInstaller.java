@@ -2301,12 +2301,12 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         DisableableMod mod = new DisableableMod();
 
         mod.optional = true;
+        mod.type = t;
         mod.name = Optional.ofNullable(mod.getNameFromFile(p)).orElse(p.getFileName().toString());
         mod.version = Optional.ofNullable(mod.getVersionFromFile(p)).orElse("Unknown");
         mod.description = Optional.ofNullable(mod.getDescriptionFromFile(p)).orElse(null);
 
         mod.file = p.getFileName().toString();
-        mod.type = t;
 
         return mod;
     }
@@ -3813,7 +3813,10 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         // read in all mod files internal metadata
         for (DisableableMod mod : modsInstalled) {
             executor.execute(() -> {
-                mod.scanInternalModMetadata(mod.getFile(root, this.packVersion.minecraft).toPath());
+                File file = mod.getFile(root, this.packVersion.minecraft);
+                if (file != null && file.isFile()) {
+                    mod.refreshFileMetadata(file.toPath());
+                }
             });
         }
         executor.shutdown();

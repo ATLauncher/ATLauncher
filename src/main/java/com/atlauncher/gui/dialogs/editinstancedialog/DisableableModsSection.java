@@ -85,6 +85,7 @@ import org.mini2Dx.gettext.GetText;
 import com.atlauncher.App;
 import com.atlauncher.data.DisableableMod;
 import com.atlauncher.data.Instance;
+import com.atlauncher.data.ModFileMetadata;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.Type;
 import com.atlauncher.data.curseforge.CurseForgeFile;
@@ -382,8 +383,11 @@ public class DisableableModsSection extends SectionPanel {
             @Override
             public void actionPerformed(ActionEvent e) {
                 // TODO: Analytics
+                List<DisableableMod> before = new ArrayList<>(instanceOrServer.getMods());
                 new AddModsDialog(parent, instanceOrServer, getBrowseSection()).setVisible(true);
-                editDialog.refreshTableModels();
+                if (!before.equals(instanceOrServer.getMods())) {
+                    editDialog.refreshTableModels();
+                }
             }
         });
 
@@ -559,7 +563,8 @@ public class DisableableModsSection extends SectionPanel {
             if (Utils.copyFile(file, destination, true)) {
                 mod.scanInternalModMetadata(destination.toPath());
                 instanceOrServer.getMods().add(mod);
-                tableModel.addRow(ModTableLoader.row(instanceOrServer, destination.toPath(), mod, mod));
+                tableModel.addRow(ModTableLoader.row(instanceOrServer, mod, mod.fileMetadata, mod.disabled,
+                    destination.lastModified()));
                 added = true;
             }
         }
@@ -634,12 +639,8 @@ public class DisableableModsSection extends SectionPanel {
 
     private void applyRows(ModTableLoader loader) {
         prefetched = null;
-        if (!isLaunchingOrLaunched) {
-            loader.applyMetadata();
-            if (!loader.discovered.isEmpty()) {
-                instanceOrServer.getMods().addAll(loader.discovered);
-                instanceOrServer.save();
-            }
+        if (!isLaunchingOrLaunched && loader.applyChanges()) {
+            instanceOrServer.save();
         }
         tableModel.replaceRows(loader.rows);
         loaded = true;
@@ -740,8 +741,10 @@ public class DisableableModsSection extends SectionPanel {
             }
 
             tableModel.setValueAt(!mod.disabled, row, 1);
-            tableModel.setValueAt(mod.getNameFromFile(instanceOrServer), row, 2);
-            tableModel.setValueAt(mod.getVersionFromFile(instanceOrServer), row, 3);
+            ModFileMetadata metadata = attrs == null ? null : mod.readMetadata(actualPath, attrs);
+            mod.fileMetadata = metadata;
+            tableModel.setValueAt(mod.displayName(instanceOrServer, metadata), row, 2);
+            tableModel.setValueAt(mod.displayVersion(instanceOrServer, metadata), row, 3);
             tableModel.setValueAt(
                 attrs == null ? Instant.now().toDate() : new Date(attrs.lastModifiedTime().toMillis()),
                 row, 4);
@@ -760,8 +763,8 @@ public class DisableableModsSection extends SectionPanel {
                 mod.disable(instanceOrServer);
             }
         }
-        instanceOrServer.save();
         reloadRows(rows);
+        instanceOrServer.save();
         sorter.sort();
     }
 
@@ -793,14 +796,14 @@ public class DisableableModsSection extends SectionPanel {
         dialog.addThread(new Thread(() -> {
             try {
                 ModMetadataLookup lookup = new ModMetadataLookup(instanceOrServer, selected);
-                Map<DisableableMod, Map<String, String>> archives = lookup.readArchives();
+                Map<DisableableMod, ModFileMetadata> archives = lookup.readArchives();
                 Map<DisableableMod, Pair<CurseForgeProject, CurseForgeFile>> curseForge =
                     App.settings.dontCheckModsOnCurseForge ? Collections.emptyMap() : lookup.findOnCurseForge();
                 Map<DisableableMod, Pair<ModrinthProject, ModrinthVersion>> modrinth =
                     App.settings.dontCheckModsOnModrinth ? Collections.emptyMap() : lookup.findOnModrinth();
 
                 dialog.setReturnValue(() -> {
-                    archives.forEach((mod, metadata) -> mod.internalModMetadata = metadata);
+                    archives.forEach((mod, metadata) -> mod.fileMetadata = metadata);
                     curseForge.forEach((mod, match) -> {
                         CurseForgeProject project = match.left();
                         if (project.status == 4) {
@@ -842,8 +845,8 @@ public class DisableableModsSection extends SectionPanel {
 
         if (!dialog.wasClosed && dialog.getReturnValue() != null) {
             dialog.getReturnValue().run();
-            instanceOrServer.save();
             reloadRows(rows);
+            instanceOrServer.save();
             sorter.sort();
         }
     }
@@ -899,9 +902,8 @@ public class DisableableModsSection extends SectionPanel {
             }
         }
 
-        instanceOrServer.save();
-
         reloadRows(rows);
+        instanceOrServer.save();
     }
 
     private Optional<DisableableMod> getFirstSelectedMod() {

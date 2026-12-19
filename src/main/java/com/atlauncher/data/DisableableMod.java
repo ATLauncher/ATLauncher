@@ -25,14 +25,12 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.Properties;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -48,17 +46,13 @@ import com.atlauncher.exceptions.InvalidMinecraftVersion;
 import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.managers.MinecraftManager;
-import com.atlauncher.managers.PerformanceManager;
 import com.atlauncher.network.Download;
 import com.atlauncher.utils.CurseForgeApi;
 import com.atlauncher.utils.Hashing;
-import com.atlauncher.utils.InternalModMetadataUtils;
 import com.atlauncher.utils.ModrinthApi;
 import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.Utils;
-import com.google.gson.JsonObject;
 import com.google.gson.annotations.SerializedName;
-import com.moandjiezana.toml.Toml;
 
 public class DisableableMod implements Serializable {
     private static final List<Type> nonModTypes = Arrays.asList(Type.resourcepack,
@@ -78,7 +72,7 @@ public class DisableableMod implements Serializable {
     public boolean wasSelected = true; // Default to it being selected on install
     public boolean skipped = false; // For browser download mods if they were skipped or not
 
-    public Map<String, String> internalModMetadata = new HashMap<>();
+    public ModFileMetadata fileMetadata;
 
     @SerializedName(value = "curseForgeProjectId", alternate = { "curseModId" })
     public Integer curseForgeProjectId;
@@ -534,335 +528,90 @@ public class DisableableMod implements Serializable {
         return mod;
     }
 
-    private JsonObject getMcModInfoFile(Path path) {
-        String mcModInfoString;
-
-        if (internalModMetadata.containsKey("mcMod")) {
-            mcModInfoString = internalModMetadata.get("mcMod");
-        } else {
-            mcModInfoString = InternalModMetadataUtils.getRawInternalModMetadata(path.toFile(), "mcmod.info");
-            internalModMetadata.put("mcMod", mcModInfoString);
+    public ModFileMetadata readMetadata(Path path, BasicFileAttributes attributes) {
+        if (fileMetadata != null && fileMetadata.matches(path, attributes)) {
+            return fileMetadata;
         }
-
-        return InternalModMetadataUtils.parseMcModInfoFile(mcModInfoString);
-    }
-
-    private JsonObject getFabricModFile(Path path) {
-        String fabricModString;
-
-        if (internalModMetadata.containsKey("fabricMod")) {
-            fabricModString = internalModMetadata.get("fabricMod");
-        } else {
-            fabricModString = InternalModMetadataUtils.getRawInternalModMetadata(path.toFile(), "fabric.mod.json");
-            internalModMetadata.put("fabricMod", fabricModString);
+        try {
+            return ModFileMetadata.read(path, attributes, !nonModTypes.contains(type));
+        } catch (IOException | RuntimeException e) {
+            LogManager.warn("Unable to read mod metadata for " + path + ": " + e.getMessage());
+            return null;
         }
-
-        return InternalModMetadataUtils.parseFabricModFile(fabricModString);
-    }
-
-    private JsonObject getQuiltModFile(Path path) {
-        String quiltModString;
-
-        if (internalModMetadata.containsKey("quiltMod")) {
-            quiltModString = internalModMetadata.get("quiltMod");
-        } else {
-            quiltModString = InternalModMetadataUtils.getRawInternalModMetadata(path.toFile(), "quilt.mod.json");
-            internalModMetadata.put("quiltMod", quiltModString);
-        }
-
-        return InternalModMetadataUtils.parseQuiltModFile(quiltModString);
-    }
-
-    private Toml getModsTomlFile(Path path) {
-        String modsTomlString;
-
-        if (internalModMetadata.containsKey("modsToml")) {
-            modsTomlString = internalModMetadata.get("modsToml");
-        } else {
-            modsTomlString = InternalModMetadataUtils.getRawInternalModMetadata(path.toFile(), "META-INF/mods.toml");
-            internalModMetadata.put("modsToml", modsTomlString);
-        }
-
-        return InternalModMetadataUtils.parseModsTomlFile(modsTomlString);
-    }
-
-    private Properties getManifestMfFile(Path path) {
-        String manifestMfString;
-
-        if (internalModMetadata.containsKey("manifestMf")) {
-            manifestMfString = internalModMetadata.get("manifestMf");
-        } else {
-            manifestMfString = InternalModMetadataUtils.getRawInternalModMetadata(path.toFile(),
-                "META-INF/MANIFEST.MF");
-            internalModMetadata.put("manifestMf", manifestMfString);
-        }
-
-        return InternalModMetadataUtils.parseManifestMfFile(manifestMfString);
-    }
-
-    // Name/version lookups populate internalModMetadata, including negative cache entries.
-    // Give background readers a private cache so a concurrent instance save sees a stable map.
-    public DisableableMod copyForMetadataLookup() {
-        DisableableMod copy = new DisableableMod();
-        copy.name = name;
-        copy.version = version;
-        copy.type = type;
-        copy.modrinthProject = modrinthProject;
-        copy.modrinthVersion = modrinthVersion;
-        copy.curseForgeProject = curseForgeProject;
-        copy.curseForgeFile = curseForgeFile;
-        copy.internalModMetadata.putAll(internalModMetadata);
-        return copy;
     }
 
     public void scanInternalModMetadata(Path path) {
-        PerformanceManager.start(String.format("scanInternalModMetadata::%s", path.getFileName().toString()));
-        getMcModInfoFile(path);
-        getFabricModFile(path);
-        getQuiltModFile(path);
-        getModsTomlFile(path);
-        getManifestMfFile(path);
-        PerformanceManager.end(String.format("scanInternalModMetadata::%s", path.getFileName().toString()));
+        fileMetadata = null;
+        refreshFileMetadata(path);
+    }
+
+    public ModFileMetadata refreshFileMetadata(Path path) {
+        try {
+            fileMetadata = readMetadata(path, Files.readAttributes(path, BasicFileAttributes.class));
+        } catch (IOException e) {
+            LogManager.warn("Unable to read file attributes for " + path + ": " + e.getMessage());
+            return null;
+        }
+        return fileMetadata;
     }
 
     public String getNameFromFile(Path path) {
         return getNameFromFile(null, path);
     }
 
-    public String getNameFromFile(ModManagement instanceOrServer) {
-        return getNameFromFile(instanceOrServer, getActualFile(instanceOrServer).toPath());
+    public String getNameFromFile(ModManagement target) {
+        return getNameFromFile(target, getActualFile(target).toPath());
     }
 
-    public String getNameFromFile(ModManagement instanceOrServer, Path path) {
+    public String getNameFromFile(ModManagement target, Path path) {
+        return displayName(target, refreshFileMetadata(path));
+    }
+
+    public String displayName(ModManagement target, ModFileMetadata metadata) {
         if (nonModTypes.contains(type)) {
-            if (modrinthProject != null) {
-                return modrinthProject.title;
-            }
-
-            if (curseForgeProject != null) {
-                return curseForgeProject.name;
-            }
-
-            return name;
+            return modrinthProject != null ? modrinthProject.title
+                : curseForgeProject != null ? curseForgeProject.name : name;
         }
-
-        if (instanceOrServer != null && instanceOrServer.getLoaderVersion() != null) {
-            if (instanceOrServer.getLoaderVersion().isFabric() || instanceOrServer.getLoaderVersion()
-                .isLegacyFabric()) {
-                JsonObject fabricMod = getFabricModFile(path);
-                if (fabricMod != null) {
-                    return fabricMod.has("name") ? fabricMod.get("name").getAsString() : name;
-                }
-            } else if (instanceOrServer.getLoaderVersion().isQuilt()) {
-                JsonObject quiltMod = getQuiltModFile(path);
-                if (quiltMod != null) {
-                    return quiltMod.has("name") ? quiltMod.get("name").getAsString() : name;
-                }
-
-                JsonObject fabricMod = getFabricModFile(path);
-                if (fabricMod != null) {
-                    return fabricMod.has("name") ? fabricMod.get("name").getAsString() : name;
-                }
-            } else if (instanceOrServer.getLoaderVersion().isForge()) {
-                JsonObject mcMod = getMcModInfoFile(path);
-                if (mcMod != null) {
-                    return mcMod.has("name") ? mcMod.get("name").getAsString() : name;
-                }
-
-                Toml modsToml = getModsTomlFile(path);
-                if (modsToml != null) {
-                    return modsToml.contains("mods[0].displayName") ? modsToml.getString("mods[0].displayName")
-                        : name;
-                }
-            }
-        }
-
-        JsonObject mcMod = getMcModInfoFile(path);
-        if (mcMod != null) {
-            return mcMod.has("name") ? mcMod.get("name").getAsString() : name;
-        } else {
-            JsonObject fabricMod = getFabricModFile(path);
-            if (fabricMod != null) {
-                return fabricMod.has("name") ? fabricMod.get("name").getAsString() : name;
-            } else {
-                JsonObject quiltMod = getQuiltModFile(path);
-                if (quiltMod != null) {
-                    return quiltMod.has("name") ? quiltMod.get("name").getAsString() : name;
-                } else {
-                    Toml modsToml = getModsTomlFile(path);
-                    if (modsToml != null) {
-                        return modsToml.contains("mods[0].displayName") ? modsToml.getString("mods[0].displayName")
-                            : name;
-                    }
-                }
-            }
-        }
-
-        return name;
+        ModFileMetadata.Details details = metadata == null ? null
+            : metadata.select(target == null ? null : target.getLoaderVersion());
+        return details == null || details.name == null ? name : details.name;
     }
 
     public String getVersionFromFile(Path path) {
         return getVersionFromFile(null, path);
     }
 
-    public String getVersionFromFile(ModManagement instanceOrServer) {
-        return getVersionFromFile(instanceOrServer, getActualFile(instanceOrServer).toPath());
+    public String getVersionFromFile(ModManagement target) {
+        return getVersionFromFile(target, getActualFile(target).toPath());
     }
 
-    public String getVersionFromFile(ModManagement instanceOrServer, Path path) {
+    public String getVersionFromFile(ModManagement target, Path path) {
+        return displayVersion(target, refreshFileMetadata(path));
+    }
+
+    public String displayVersion(ModManagement target, ModFileMetadata metadata) {
         if (nonModTypes.contains(type)) {
-            if (modrinthVersion != null) {
-                return modrinthVersion.name;
-            }
-
-            if (curseForgeFile != null) {
-                return curseForgeFile.displayName;
-            }
-
-            return version;
+            return modrinthVersion != null ? modrinthVersion.name
+                : curseForgeFile != null ? curseForgeFile.displayName : version;
         }
-
-        if (instanceOrServer != null && instanceOrServer.getLoaderVersion() != null) {
-            if (instanceOrServer.getLoaderVersion().isFabric() || instanceOrServer.getLoaderVersion()
-                .isLegacyFabric()) {
-                JsonObject fabricMod = getFabricModFile(path);
-                if (fabricMod != null) {
-                    return fabricMod.has("version") ? fabricMod.get("version").getAsString() : version;
-                }
-            } else if (instanceOrServer.getLoaderVersion().isQuilt()) {
-                JsonObject quiltMod = getQuiltModFile(path);
-                if (quiltMod != null) {
-                    return quiltMod.has("version") ? quiltMod.get("version").getAsString() : version;
-                }
-
-                JsonObject fabricMod = getFabricModFile(path);
-                if (fabricMod != null) {
-                    return fabricMod.has("version") ? fabricMod.get("version").getAsString() : version;
-                }
-            } else if (instanceOrServer.getLoaderVersion().isForge()) {
-                JsonObject mcMod = getMcModInfoFile(path);
-                if (mcMod != null) {
-                    return mcMod.has("version") ? mcMod.get("version").getAsString() : version;
-                }
-
-                Toml modsToml = getModsTomlFile(path);
-                if (modsToml != null) {
-                    String parsedVersion = modsToml.contains("mods[0].version")
-                        ? modsToml.getString("mods[0].version")
-                        : version;
-
-                    if (parsedVersion.equals("${file.jarVersion}")) {
-                        Properties manifestMf = getManifestMfFile(path);
-                        parsedVersion = manifestMf.getProperty("Implementation-Version");
-                    }
-
-                    return parsedVersion;
-                }
-            }
-        }
-
-        JsonObject mcMod = getMcModInfoFile(path);
-        if (mcMod != null) {
-            return mcMod.has("version") ? mcMod.get("version").getAsString() : version;
-        } else {
-            JsonObject fabricMod = getFabricModFile(path);
-            if (fabricMod != null) {
-                return fabricMod.has("version") ? fabricMod.get("version").getAsString() : version;
-            } else {
-                JsonObject quiltMod = getQuiltModFile(path);
-                if (quiltMod != null) {
-                    return quiltMod.has("version") ? quiltMod.get("version").getAsString() : version;
-                } else {
-                    Toml modsToml = getModsTomlFile(path);
-                    if (modsToml != null) {
-                        String parsedVersion = modsToml.contains("mods[0].version")
-                            ? modsToml.getString("mods[0].version")
-                            : version;
-
-                        if (parsedVersion.equals("${file.jarVersion}")) {
-                            Properties manifestMf = getManifestMfFile(path);
-                            parsedVersion = manifestMf.getProperty("Implementation-Version");
-                        }
-
-                        return parsedVersion;
-                    }
-                }
-            }
-        }
-
-        return version;
+        ModFileMetadata.Details details = metadata == null ? null
+            : metadata.select(target == null ? null : target.getLoaderVersion());
+        return details == null || details.version == null ? version : details.version;
     }
 
     public String getDescriptionFromFile(Path path) {
         return getDescriptionFromFile(null, path);
     }
 
-    public String getDescriptionFromFile(ModManagement instanceOrServer, Path path) {
+    public String getDescriptionFromFile(ModManagement target, Path path) {
         if (nonModTypes.contains(type)) {
-            if (modrinthProject != null) {
-                return modrinthProject.description;
-            }
-
-            if (curseForgeProject != null) {
-                return curseForgeProject.summary;
-            }
-
-            return description;
+            return modrinthProject != null ? modrinthProject.description
+                : curseForgeProject != null ? curseForgeProject.summary : description;
         }
-
-        if (instanceOrServer != null && instanceOrServer.getLoaderVersion() != null) {
-            if (instanceOrServer.getLoaderVersion().isFabric() || instanceOrServer.getLoaderVersion()
-                .isLegacyFabric()) {
-                JsonObject fabricMod = getFabricModFile(path);
-                if (fabricMod != null) {
-                    return fabricMod.has("description") ? fabricMod.get("description").getAsString() : description;
-                }
-            } else if (instanceOrServer.getLoaderVersion().isQuilt()) {
-                JsonObject quiltMod = getQuiltModFile(path);
-                if (quiltMod != null) {
-                    return quiltMod.has("description") ? quiltMod.get("description").getAsString() : description;
-                }
-
-                JsonObject fabricMod = getFabricModFile(path);
-                if (fabricMod != null) {
-                    return fabricMod.has("description") ? fabricMod.get("description").getAsString() : description;
-                }
-            } else if (instanceOrServer.getLoaderVersion().isForge()) {
-                JsonObject mcMod = getMcModInfoFile(path);
-                if (mcMod != null) {
-                    return mcMod.has("description") ? mcMod.get("description").getAsString() : description;
-                }
-
-                Toml modsToml = getModsTomlFile(path);
-                if (modsToml != null) {
-                    return modsToml.contains("mods[0].description") ? modsToml.getString("mods[0].description")
-                        : description;
-                }
-            }
-        }
-
-        JsonObject mcMod = getMcModInfoFile(path);
-        if (mcMod != null) {
-            return mcMod.has("description") ? mcMod.get("description").getAsString() : description;
-        } else {
-            JsonObject fabricMod = getFabricModFile(path);
-            if (fabricMod != null) {
-                return fabricMod.has("description") ? fabricMod.get("description").getAsString() : description;
-            } else {
-                JsonObject quiltMod = getQuiltModFile(path);
-                if (quiltMod != null) {
-                    return quiltMod.has("description") ? quiltMod.get("description").getAsString() : description;
-                } else {
-                    Toml modsToml = getModsTomlFile(path);
-                    if (modsToml != null) {
-                        return modsToml.contains("mods[0].description") ? modsToml.getString("mods[0].description")
-                            : description;
-                    }
-                }
-            }
-        }
-
-        return description;
+        ModFileMetadata metadata = refreshFileMetadata(path);
+        ModFileMetadata.Details details = metadata == null ? null
+            : metadata.select(target == null ? null : target.getLoaderVersion());
+        return details == null || details.description == null ? description : details.description;
     }
 
     public String getIconUrl() {

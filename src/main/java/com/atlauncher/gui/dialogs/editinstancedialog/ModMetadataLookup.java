@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import com.atlauncher.data.DisableableMod;
+import com.atlauncher.data.ModFileMetadata;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.curseforge.CurseForgeFile;
 import com.atlauncher.data.curseforge.CurseForgeFingerprint;
@@ -50,13 +51,14 @@ final class ModMetadataLookup {
         }
     }
 
-    Map<DisableableMod, Map<String, String>> readArchives() {
-        Map<DisableableMod, Map<String, String>> metadata = new HashMap<>();
+    Map<DisableableMod, ModFileMetadata> readArchives() {
+        Map<DisableableMod, ModFileMetadata> metadata = new HashMap<>();
         files.forEach((mod, path) -> {
             if (!Thread.currentThread().isInterrupted()) {
                 DisableableMod scannedMod = new DisableableMod();
+                scannedMod.type = mod.type;
                 scannedMod.scanInternalModMetadata(path);
-                metadata.put(mod, scannedMod.internalModMetadata);
+                metadata.put(mod, scannedMod.fileMetadata);
             }
         });
         return metadata;

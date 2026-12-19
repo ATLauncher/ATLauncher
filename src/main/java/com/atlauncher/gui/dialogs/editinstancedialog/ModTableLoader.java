@@ -20,29 +20,33 @@ package com.atlauncher.gui.dialogs.editinstancedialog;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 
 import com.atlauncher.data.DisableableMod;
+import com.atlauncher.data.ModFileMetadata;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.Type;
 import com.atlauncher.managers.LogManager;
 
-/** Reads a single tab's files without changing the live mod list or its metadata on the worker thread. */
+/** Reconcile a single content directory without changing the live instance on the worker thread. */
 final class ModTableLoader {
     private final ModManagement target;
     private final List<Path> folders;
     private final List<Type> types;
     private final List<DisableableMod> tracked;
-    private final Map<DisableableMod, Map<String, String>> cacheUpdates = new IdentityHashMap<>();
-    final List<DisableableMod> discovered = new ArrayList<>();
+    private final IdentityHashMap<DisableableMod, ModFileMetadata> updates = new IdentityHashMap<>();
+    private final IdentityHashMap<DisableableMod, Boolean> toggled = new IdentityHashMap<>();
+    private final Set<DisableableMod> removed = new HashSet<>();
+    private final List<DisableableMod> discovered = new ArrayList<>();
     final List<Object[]> rows = new ArrayList<>();
 
     ModTableLoader(ModManagement target, List<Path> folders, List<Type> types) {
@@ -64,12 +68,39 @@ final class ModTableLoader {
                 continue;
             }
             Path path = file.toPath();
-            if (seen.add(path) && types.contains(mod.type) && file.isFile()) {
-                DisableableMod metadata = mod.copyForMetadataLookup();
-                rows.add(row(target, path, mod, metadata));
-                if (metadata.internalModMetadata.size() != mod.internalModMetadata.size()) {
-                    cacheUpdates.put(mod, metadata.internalModMetadata);
+            if (!types.contains(mod.type)) {
+                seen.add(path);
+                continue;
+            }
+            try {
+                BasicFileAttributes attributes = attributes(path);
+                boolean disabled = mod.disabled;
+                if (attributes == null) {
+                    // An external rename to/from .disabled should retain the original provider IDs.
+                    File alternate = disabled ? mod.getFile(target) : mod.getDisabledFile(target);
+                    if (alternate != null && folders.contains(alternate.toPath().getParent())) {
+                        Path candidate = alternate.toPath();
+                        attributes = attributes(candidate);
+                        if (attributes != null) {
+                            path = candidate;
+                            disabled = !disabled;
+                        }
+                    }
                 }
+                if (attributes == null) {
+                    if (folders.contains(path.getParent()) && Files.isDirectory(path.getParent())
+                        && Files.isReadable(path.getParent())) {
+                        removed.add(mod);
+                    }
+                } else if (attributes.isRegularFile() && seen.add(path)) {
+                    if (disabled != mod.disabled) {
+                        toggled.put(mod, disabled);
+                    }
+                    addRow(mod, path, attributes, disabled);
+                }
+            } catch (IOException e) {
+                LogManager.warn("Unable to inspect " + path + ": " + e.getMessage());
+                seen.add(path);
             }
         }
 
@@ -79,40 +110,58 @@ final class ModTableLoader {
             if (!seen.add(path)) {
                 continue;
             }
-            Type type = types.get(folders.indexOf(path.getParent()));
-            DisableableMod mod = DisableableMod.generateMod(path.toFile(), type, !legacyDisabled.equals(path.getParent()));
-            mod.scanInternalModMetadata(path);
-            discovered.add(mod);
-            rows.add(row(target, path, mod, mod));
+            try {
+                BasicFileAttributes attributes = attributes(path);
+                if (attributes == null || !attributes.isRegularFile()) {
+                    continue;
+                }
+                Type type = types.get(folders.indexOf(path.getParent()));
+                DisableableMod mod = DisableableMod.generateMod(path.toFile(), type,
+                    !legacyDisabled.equals(path.getParent()));
+                discovered.add(mod);
+                addRow(mod, path, attributes, mod.disabled);
+            } catch (IOException e) {
+                LogManager.warn("Unable to inspect " + path + ": " + e.getMessage());
+            }
         }
     }
 
-    // Only publish cached JAR metadata once the editor has accepted this scan on the EDT.
-    void applyMetadata() {
-        cacheUpdates.forEach((mod, metadata) -> mod.internalModMetadata.putAll(metadata));
+    private static BasicFileAttributes attributes(Path path) throws IOException {
+        try {
+            return Files.readAttributes(path, BasicFileAttributes.class);
+        } catch (NoSuchFileException e) {
+            return null;
+        }
+    }
+
+    private void addRow(DisableableMod mod, Path path, BasicFileAttributes attributes, boolean disabled) {
+        ModFileMetadata metadata = mod.readMetadata(path, attributes);
+        if (metadata != mod.fileMetadata) {
+            updates.put(mod, metadata);
+        }
+        rows.add(row(target, mod, metadata, disabled, attributes.lastModifiedTime().toMillis()));
+    }
+
+    static Object[] row(ModManagement target, DisableableMod mod, ModFileMetadata metadata, boolean disabled, long time) {
+        return new Object[] { mod, !disabled, mod.displayName(target, metadata),
+            mod.displayVersion(target, metadata), new Date(time) };
+    }
+
+    // Only commit an accepted scan on the EDT. Never remove files from disk here.
+    boolean applyChanges() {
+        if (updates.isEmpty() && discovered.isEmpty() && removed.isEmpty() && toggled.isEmpty()) {
+            return false;
+        }
+        updates.forEach((mod, metadata) -> mod.fileMetadata = metadata);
+        toggled.forEach((mod, disabled) -> mod.disabled = disabled);
+        target.getMods().removeAll(removed);
+        target.getMods().addAll(discovered);
+        return true;
     }
 
     private static void checkCancelled() {
         if (Thread.currentThread().isInterrupted()) {
             throw new CancellationException();
         }
-    }
-
-    static Object[] row(ModManagement target, Path path, DisableableMod mod, DisableableMod metadata) {
-        Date modified;
-        try {
-            modified = new Date(Files.getLastModifiedTime(path).toMillis());
-        } catch (IOException e) {
-            modified = new Date();
-        }
-        String name = mod.name;
-        String version = mod.version;
-        try {
-            name = metadata.getNameFromFile(target, path);
-            version = metadata.getVersionFromFile(target, path);
-        } catch (RuntimeException e) {
-            LogManager.logStackTrace("Failed to read mod details from " + path, e, false);
-        }
-        return new Object[] { mod, !mod.disabled, name, version, modified };
     }
 }

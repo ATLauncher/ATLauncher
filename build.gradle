@@ -96,7 +96,7 @@ dependencies {
     implementation 'org.ow2.asm:asm'
     implementation 'org.ow2.asm:asm-tree'
     implementation 'com.twelvemonkeys.imageio:imageio-webp:3.12.0'
-    implementation 'com.moandjiezana.toml:toml4j:0.7.2'
+    implementation 'com.electronwill.night-config:toml:3.6.7'
 
     // Commons
     implementation 'org.apache.commons:commons-compress:1.27.1'
