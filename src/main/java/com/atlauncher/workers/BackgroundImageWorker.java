@@ -17,14 +17,10 @@
  */
 package com.atlauncher.workers;
 
-import java.awt.Graphics2D;
-import java.awt.image.BufferedImage;
-import java.io.BufferedInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.ExecutionException;
 
-import javax.imageio.ImageIO;
 import javax.swing.ImageIcon;
 import javax.swing.JLabel;
 import javax.swing.SwingWorker;
@@ -32,6 +28,7 @@ import javax.swing.SwingWorker;
 import com.atlauncher.FileSystem;
 import com.atlauncher.network.Download;
 import com.atlauncher.network.DownloadException;
+import com.atlauncher.utils.ThumbnailCache;
 
 public class BackgroundImageWorker extends SwingWorker<ImageIcon, Object> {
     private final JLabel label;
@@ -67,31 +64,7 @@ public class BackgroundImageWorker extends SwingWorker<ImageIcon, Object> {
             }
         }
 
-        if (Files.isRegularFile(path)) {
-            try (BufferedInputStream inputStream = new BufferedInputStream(Files.newInputStream(path))) {
-                BufferedImage sourceImage = ImageIO.read(inputStream);
-                if (sourceImage != null) {
-                    int newWidth = width;
-                    int newHeight = height;
-
-                    // Compute scales to maintain the aspect ratio
-                    if (sourceImage.getWidth() > sourceImage.getHeight()) {
-                        newHeight = (sourceImage.getHeight() * width) / sourceImage.getWidth();
-                    } else {
-                        newWidth = (sourceImage.getWidth() * height) / sourceImage.getHeight();
-                    }
-
-                    BufferedImage scaledImage = new BufferedImage(newWidth, newHeight, BufferedImage.TYPE_INT_ARGB);
-                    Graphics2D g2d = scaledImage.createGraphics();
-                    g2d.drawImage(sourceImage, 0, 0, newWidth, newHeight, null);
-                    g2d.dispose();
-                    sourceImage.flush(); // Immediately discard large source image buffer
-                    return new ImageIcon(scaledImage);
-                }
-            }
-        }
-
-        return null;
+        return Files.isRegularFile(path) ? ThumbnailCache.load(path, width, height) : null;
     }
 
     @Override

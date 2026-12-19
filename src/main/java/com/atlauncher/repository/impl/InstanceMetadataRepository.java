@@ -17,9 +17,13 @@
  */
 package com.atlauncher.repository.impl;
 
+import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -32,9 +36,12 @@ import com.atlauncher.data.Instance;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.utils.AtomicFileWriter;
 import com.google.common.util.concurrent.Striped;
+import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonSyntaxException;
+
+import okio.Buffer;
 
 public final class InstanceMetadataRepository {
     public static final String PRIMARY = "instance.json";
@@ -84,13 +91,30 @@ public final class InstanceMetadataRepository {
         return instance;
     }
 
+    // FileChannel can cache a direct buffer as large as the entire pack manifest
+    // on each loading thread. Bound individual reads, just as we do for writes.
+    private static byte[] readMetadata(Path path) throws IOException {
+        try (DataInputStream input = new DataInputStream(Files.newInputStream(path))) {
+            byte[] bytes = new byte[Math.toIntExact(Files.size(path))];
+            for (int offset = 0; offset < bytes.length;) {
+                int count = Math.min(bytes.length - offset, 64 * 1024);
+                input.readFully(bytes, offset, count);
+                offset += count;
+            }
+            if (input.read() != -1) {
+                throw new IOException("Instance metadata changed while reading " + path);
+            }
+            return bytes;
+        }
+    }
+
     public static LoadResult load(Path root) throws IOException {
         Lock lock = LOCKS.get(root.toAbsolutePath().normalize());
         lock.lock();
         try {
             Path file = root.resolve(PRIMARY);
             try {
-                byte[] original = Files.readAllBytes(file);
+                byte[] original = readMetadata(file);
                 Instance instance = parse(root, original);
                 backup(root, original, false);
                 return new LoadResult(instance, null);
@@ -106,7 +130,7 @@ public final class InstanceMetadataRepository {
                 byte[] bytes;
                 Instance instance;
                 try {
-                    bytes = Files.readAllBytes(backup);
+                    bytes = readMetadata(backup);
                     instance = parse(root, bytes);
                 } catch (IOException | JsonParseException ex) {
                     String reason = ex instanceof NoSuchFileException ? "missing"
@@ -131,7 +155,7 @@ public final class InstanceMetadataRepository {
         Lock lock = LOCKS.get(root.toAbsolutePath().normalize());
         lock.lock();
         try {
-            write(root, Gsons.DEFAULT.toJson(instance));
+            write(root, Gsons.DEFAULT, instance);
         } finally {
             lock.unlock();
         }
@@ -142,19 +166,25 @@ public final class InstanceMetadataRepository {
         Lock lock = LOCKS.get(root.toAbsolutePath().normalize());
         lock.lock();
         try {
-            byte[] bytes = Files.readAllBytes(root.resolve(PRIMARY));
+            byte[] bytes = readMetadata(root.resolve(PRIMARY));
             parse(root, bytes);
             JsonObject settings = Gsons.DEFAULT.fromJson(new String(bytes, StandardCharsets.UTF_8), JsonObject.class);
             boolean applied = merge.test(settings);
-            write(root, Gsons.DEFAULT_WITH_NULLS.toJson(settings));
+            write(root, Gsons.DEFAULT_WITH_NULLS, settings);
             return applied;
         } finally {
             lock.unlock();
         }
     }
 
-    private static void write(Path root, String json) throws IOException {
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+    private static void write(Path root, Gson gson, Object metadata) throws IOException {
+        // Encode directly into segments instead of materializing a multi-megabyte
+        // JSON String and its growing character buffer alongside the UTF-8 bytes.
+        Buffer buffer = new Buffer();
+        try (Writer writer = new BufferedWriter(new OutputStreamWriter(buffer.outputStream(), StandardCharsets.UTF_8))) {
+            gson.toJson(metadata, writer);
+        }
+        byte[] bytes = buffer.readByteArray();
         parse(root, bytes);
         AtomicFileWriter.write(root.resolve(PRIMARY), bytes);
         backup(root, bytes, true);

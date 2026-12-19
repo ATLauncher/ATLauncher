@@ -20,13 +20,9 @@ package com.atlauncher.data;
 import java.awt.BorderLayout;
 import java.awt.Dialog.ModalityType;
 import java.awt.Dimension;
-import java.awt.Graphics2D;
-import java.awt.Image;
-import java.awt.RenderingHints;
 import java.awt.Window;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
@@ -60,7 +56,6 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import javax.annotation.Nullable;
-import javax.imageio.ImageIO;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
@@ -174,6 +169,7 @@ import com.atlauncher.utils.ModrinthApi;
 import com.atlauncher.utils.OS;
 import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.SecurityUtils;
+import com.atlauncher.utils.ThumbnailCache;
 import com.atlauncher.utils.Utils;
 import com.atlauncher.utils.ZipNameMapper;
 import com.google.gson.JsonArray;
@@ -303,22 +299,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
         if (customImage.exists()) {
             try {
-                BufferedImage img = ImageIO.read(customImage);
-                if (img != null) {
-                    // if a square image, then make it 300x150 (without stretching) centered
-                    if (img.getHeight(null) == img.getWidth(null)) {
-                        BufferedImage dimg = new BufferedImage(300, 150, BufferedImage.TYPE_INT_ARGB);
-
-                        Graphics2D g2d = dimg.createGraphics();
-                        g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                            RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                        g2d.drawImage(img, 75, 0, 150, 150, null);
-                        g2d.dispose();
-
-                        return new ImageIcon(dimg);
-                    }
-
-                    return new ImageIcon(img.getScaledInstance(300, 150, Image.SCALE_SMOOTH));
+                ImageIcon icon = ThumbnailCache.loadCard(customImage.toPath());
+                if (icon != null) {
+                    return icon;
                 }
             } catch (IOException e) {
                 LogManager.warn("Error creating scaled image from the custom image of instance " + this.launcher.name

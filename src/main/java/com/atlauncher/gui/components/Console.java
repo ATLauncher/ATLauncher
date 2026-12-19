@@ -18,8 +18,11 @@
 package com.atlauncher.gui.components;
 
 import java.awt.Color;
+import java.util.ArrayDeque;
+import java.util.Deque;
 
 import javax.swing.JTextPane;
+import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.text.AbstractDocument;
 import javax.swing.text.BadLocationException;
@@ -38,12 +41,33 @@ import javax.swing.text.ViewFactory;
 import com.atlauncher.App;
 
 public final class Console extends JTextPane {
+    // Keep full plain text for Copy All and paste uploads, but only lay out
+    // recent output. Swing retains glyphs and shapes for every styled line.
+    private static final int MAX_LINES = 1000;
+    private static final int MAX_CHARS = 128 * 1024;
     private final SimpleAttributeSet attrs = new SimpleAttributeSet();
+    private final Deque<Chunk> pending = new ArrayDeque<>();
+    private StringBuilder history = new StringBuilder();
+    private int pendingChars;
+
+    private static final class Chunk {
+        final String text;
+        final SimpleAttributeSet style;
+
+        Chunk(String text, SimpleAttributeSet style) {
+            this.text = text;
+            this.style = style;
+        }
+    }
 
     public Console() {
+        this(App.THEME.getConsoleFont().deriveFont((float) UIManager.get("Console.fontSize")));
+    }
+
+    Console(java.awt.Font font) {
         this.setEditable(false);
         this.setEditorKit(new WrapEditorKit());
-        this.setFont(App.THEME.getConsoleFont().deriveFont((float) UIManager.get("Console.fontSize")));
+        this.setFont(font);
     }
 
     public Console setColor(Color c) {
@@ -61,10 +85,54 @@ public final class Console extends JTextPane {
         return true;
     }
 
-    public void write(String str) {
+    public synchronized String getLog() {
+        return history.toString();
+    }
+
+    public synchronized void clearLog() {
+        history = new StringBuilder();
+        pending.clear();
+        pendingChars = 0;
+        setText(null);
+    }
+
+    public synchronized void write(String str) {
+        history.append(str);
+        if (pending.isEmpty()) {
+            SwingUtilities.invokeLater(this::flushPending);
+        }
+        if (str.length() > MAX_CHARS) {
+            str = str.substring(str.length() - MAX_CHARS);
+        }
+        pending.addLast(new Chunk(str, new SimpleAttributeSet(attrs)));
+        pendingChars += str.length();
+        while (pendingChars > MAX_CHARS || pending.size() > MAX_LINES * 2) {
+            pendingChars -= pending.removeFirst().text.length();
+        }
+    }
+
+    private void flushPending() {
+        Chunk[] chunks;
+        synchronized (this) {
+            chunks = pending.toArray(new Chunk[0]);
+            pending.clear();
+            pendingChars = 0;
+        }
+
         try {
-            this.getDocument().insertString(this.getDocument().getLength(), str, this.attrs);
-            this.setCaretPosition(this.getDocument().getLength());
+            javax.swing.text.Document doc = getDocument();
+            for (Chunk chunk : chunks) {
+                doc.insertString(doc.getLength(), chunk.text, chunk.style);
+            }
+            Element root = doc.getDefaultRootElement();
+            int lines = root.getElementCount() - 1;
+            int trim = Math.max(0, doc.getLength() - MAX_CHARS);
+            if (lines > MAX_LINES || trim > 0) {
+                // Trim in batches to avoid moving the document on every line.
+                int first = Math.max(lines - MAX_LINES * 3 / 4, root.getElementIndex(trim));
+                doc.remove(0, Math.max(trim, root.getElement(first).getStartOffset()));
+            }
+            setCaretPosition(doc.getLength());
         } catch (BadLocationException ex) {
             ex.printStackTrace(System.err);
         }

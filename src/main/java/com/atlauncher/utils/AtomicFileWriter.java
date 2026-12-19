@@ -34,7 +34,10 @@ public final class AtomicFileWriter {
             try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.WRITE)) {
                 ByteBuffer buffer = ByteBuffer.wrap(bytes);
                 while (buffer.hasRemaining()) {
+                    // FileChannel stages heap buffers in cached per-thread direct memory.
+                    buffer.limit(buffer.position() + Math.min(bytes.length - buffer.position(), 64 * 1024));
                     channel.write(buffer);
+                    buffer.limit(bytes.length);
                 }
                 channel.force(true);
             }

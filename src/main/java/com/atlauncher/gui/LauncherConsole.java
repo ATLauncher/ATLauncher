@@ -153,7 +153,7 @@ public class LauncherConsole extends JFrame implements RelocalizationListener {
      * @return String Console Text
      */
     public String getLog() {
-        return console.getText();
+        return console.getLog();
     }
 
     public void showKillMinecraft() {
@@ -172,7 +172,7 @@ public class LauncherConsole extends JFrame implements RelocalizationListener {
     }
 
     public void clearConsole() {
-        console.setText(null);
+        console.clearLog();
     }
 
     @Override

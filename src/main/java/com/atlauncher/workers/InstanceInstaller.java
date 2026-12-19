@@ -70,6 +70,7 @@ import com.atlauncher.data.ftb.FTBPackArt;
 import com.atlauncher.data.ftb.FTBPackArtType;
 import com.atlauncher.data.ftb.FTBPackManifest;
 import com.atlauncher.data.ftb.FTBPackVersionManifest;
+import com.atlauncher.data.ftb.FTBPackVersionManifestFile;
 import com.atlauncher.data.ftb.FTBPackVersionManifestFileType;
 import com.atlauncher.data.ftb.FTBPackVersionManifestMod;
 import com.atlauncher.data.ftb.FTBPackVersionManifestTarget;
@@ -2553,7 +2554,8 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
             Path memorySettingsJson = this.root.resolve("config/memorysettings.json");
             if (Files.exists(memorySettingsJson)) {
                 JsonObject memorySettingsJsonObject = Gsons.DEFAULT
-                        .fromJson(new String(Files.readAllBytes(memorySettingsJson)), JsonObject.class);
+                        .fromJson(new String(Files.readAllBytes(memorySettingsJson), StandardCharsets.UTF_8),
+                                JsonObject.class);
                 if (memorySettingsJsonObject.has("minimumClient")) {
                     JsonObject minimumClientObject = memorySettingsJsonObject.getAsJsonObject("minimumClient");
                     if (minimumClientObject.has("minimumClient")) {
@@ -3491,37 +3493,28 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
             fireSubProgressUnknown();
             fireTask(GetText.tr("Calculating Files To Download"));
 
-            List<com.atlauncher.network.Download> filesToDownload = ftbPackVersionManifest.files.parallelStream()
-                    .filter(f -> f.type != FTBPackVersionManifestFileType.MOD).map(file -> {
-                        overridePaths.add(file.getPath() + file.name);
-
-                        com.atlauncher.network.Download download = com.atlauncher.network.Download.build()
-                                .setUrl(file.url).size((long) file.size).hash(file.sha1).ignoreFailures()
-                                .downloadTo(root.resolve(file.getPath() + file.name))
-                                .withInstanceInstaller(this).withHttpClient(Network.createProgressClient(this));
-
-                        return download;
-                    }).collect(Collectors.toList());
+            // Build the plan on one thread; overridePaths is an ArrayList.
+            // The pool performs the actual checks and downloads concurrently.
+            OkHttpClient httpClient = Network.createProgressClient(this);
+            DownloadPool pool = new DownloadPool();
+            for (FTBPackVersionManifestFile file : ftbPackVersionManifest.files) {
+                if (file.type == FTBPackVersionManifestFileType.MOD) {
+                    continue;
+                }
+                String path = file.getPath() + file.name;
+                overridePaths.add(path);
+                pool.add(com.atlauncher.network.Download.build().setUrl(file.url).size((long) file.size)
+                        .hash(file.sha1).ignoreFailures().downloadTo(FileUtils.resolveInside(root, path))
+                        .withInstanceInstaller(this).withHttpClient(httpClient));
+            }
 
             fireTask(GetText.tr("Creating Config Directories"));
-
-            ftbPackVersionManifest.files.stream()
-                    .filter(f -> f.type != FTBPackVersionManifestFileType.MOD)
-                    .map(file -> root.resolve(file.getPath()))
-                    .forEach(path -> {
-                        if (!Files.exists(path)) {
-                            try {
-                                Files.createDirectories(path);
-                            } catch (IOException e) {
-                                LogManager.logStackTrace(e);
-                            }
-                        }
-                    });
+            for (Path directory : pool.stream().map(download -> download.to.getParent()).distinct()
+                    .collect(Collectors.toList())) {
+                Files.createDirectories(directory);
+            }
 
             fireTask(GetText.tr("Downloading Configs"));
-
-            DownloadPool pool = new DownloadPool();
-            pool.addAll(filesToDownload);
 
             DownloadPool smallPool = pool.downsize();
 
@@ -4444,25 +4437,36 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
     }
 
     @Override
-    public void setTotalBytes(long bytes) {
+    public synchronized void setTotalBytes(long bytes) {
         this.downloadedBytes = 0L;
         this.totalBytes = bytes;
         this.updateProgressBar();
     }
 
     @Override
-    public void addDownloadedBytes(long bytes) {
+    public synchronized void addDownloadedBytes(long bytes) {
         this.downloadedBytes += bytes;
         this.updateProgressBar();
     }
 
     @Override
-    public void addBytesToDownload(long bytes) {
+    public synchronized void addBytesToDownload(long bytes) {
         this.totalBytes += bytes;
         this.updateProgressBar();
     }
 
+    private long lastProgressUpdate;
+
     private void updateProgressBar() {
+        // Network callbacks run for each buffer, often concurrently. Count every
+        // byte but only format and enqueue intermediate UI updates at 10 Hz.
+        long now = System.nanoTime();
+        if (downloadedBytes > 0 && downloadedBytes != totalBytes
+                && now - lastProgressUpdate < TimeUnit.MILLISECONDS.toNanos(100)) {
+            return;
+        }
+        lastProgressUpdate = now;
+
         double progress;
         if (this.totalBytes > 0) {
             progress = (this.downloadedBytes / this.totalBytes) * 100.0;
