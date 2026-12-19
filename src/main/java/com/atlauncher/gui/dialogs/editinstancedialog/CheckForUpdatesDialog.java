@@ -75,7 +75,6 @@ import com.atlauncher.utils.ComboItem;
 import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.Utils;
 
-import io.github.asyncronous.toast.Toaster;
 import okhttp3.OkHttpClient;
 
 public class CheckForUpdatesDialog extends JDialog {
@@ -375,7 +374,7 @@ public class CheckForUpdatesDialog extends JDialog {
                 String text = reinstalling
                     ? GetText.tr("{0} Mods Have Been Reinstalled", installedCount)
                     : GetText.tr("{0} Mods Have Been Updated", installedCount);
-                Toaster.instance().pop(text);
+                App.TOASTER.pop(text);
             }
         } finally {
             installing = false;

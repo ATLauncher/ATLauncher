@@ -24,12 +24,19 @@ import java.awt.GridBagLayout;
 import java.text.SimpleDateFormat;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.Locale;
+import java.util.EnumMap;
+import java.util.Map;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
 import javax.swing.JPanel;
 import javax.swing.JSplitPane;
 import javax.swing.JToolBar;
@@ -40,12 +47,13 @@ import org.joda.time.Period;
 import org.mini2Dx.gettext.GetText;
 
 import com.atlauncher.App;
-import com.atlauncher.builders.HTMLBuilder;
 import com.atlauncher.constants.UIConstants;
+import com.atlauncher.data.BackupMode;
 import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.minecraft.loaders.LoaderType;
-import com.atlauncher.managers.DialogManager;
+import com.atlauncher.managers.ConfigManager;
+import com.atlauncher.managers.InstanceManager;
 import com.atlauncher.utils.OS;
 
 public class InformationSection extends SectionPanel {
@@ -56,10 +64,9 @@ public class InformationSection extends SectionPanel {
     private final SideBarButton update = new SideBarButton();
     private final SideBarButton reinstall = new SideBarButton();
     private final SideBarButton changeLoaderVersionButton = new SideBarButton();
-    private final SideBarButton removeInstallFabricButton = new SideBarButton();
-    private final SideBarButton removeInstallForgeButton = new SideBarButton();
-    private final SideBarButton removeInstallLegacyFabricButton = new SideBarButton();
-    private final SideBarButton removeInstallQuiltButton = new SideBarButton();
+    private final Map<LoaderType, SideBarButton> loaderButtons = new EnumMap<>(LoaderType.class);
+    private final JButton manage = new JButton(GetText.tr("Manage"));
+    private final JButton backup = new JButton(GetText.tr("Backup"));
     private final JLabel version = new JLabel();
     private final JLabel minecraftVersion = new JLabel();
     private final JLabel loader = new JLabel();
@@ -106,6 +113,10 @@ public class InformationSection extends SectionPanel {
         JLabel instanceNameLabel = new JLabel(instanceOrServer.getName());
         instanceNameLabel.setFont(App.THEME.getNormalFont().deriveFont(20f));
         topPanel.add(instanceNameLabel);
+        topPanel.add(Box.createHorizontalGlue());
+        if (instanceOrServer instanceof Instance) {
+            addInstanceMenus(topPanel, (Instance) instanceOrServer);
+        }
 
         add(topPanel, BorderLayout.NORTH);
 
@@ -289,115 +300,55 @@ public class InformationSection extends SectionPanel {
         sideBar.addSeparator();
 
         update.setText(GetText.tr("Update"));
-        update.addActionListener(e -> {
+        if (instanceOrServer instanceof Instance) {
             Instance instance = (Instance) instanceOrServer;
+            update.addActionListener(e -> InstanceActions.update(instance, parent));
+            sideBar.add(update);
+            reinstall.setText(instance.isVanillaInstance() ? GetText.tr("Change Minecraft Version")
+                : GetText.tr("Reinstall"));
+            reinstall.addActionListener(e -> InstanceActions.run(instance, () -> instance.startReinstall(parent)));
+            sideBar.add(reinstall);
+            changeLoaderVersionButton.addActionListener(e ->
+                InstanceActions.run(instance, () -> instance.changeLoaderVersion(parent)));
+            sideBar.add(changeLoaderVersionButton);
+            sideBar.addSeparator();
 
-            instance.update(parent);
-
-            updateUIState();
-        });
-        sideBar.add(update);
-
-        reinstall.setText(
-            instanceOrServer.isVanillaInstance() ? GetText.tr("Change Minecraft Version") : GetText.tr("Reinstall"));
-        reinstall.addActionListener(e -> {
-            Instance instance = (Instance) instanceOrServer;
-
-            // TODO: Java pass by value makes this shit and not work, fix it
-            String mcVersion = instance.id;
-            instance.startReinstall(parent);
-
-            updateUIState();
-
-            if (instanceOrServer.isVanillaInstance() && !mcVersion.equals(instance.id)) {
-                int ret = DialogManager.yesNoDialog().setType(DialogManager.WARNING)
-                    .setTitle(GetText.tr("Minecraft Version Changed"))
-                    .setContent(new HTMLBuilder().center().split(100).text(GetText.tr(
-                        "You've changed the Minecraft version of this instance and your mods will likely no longer work.<br/><br/>Do you want to reinstall all mods now to make sure you have the correct versions?")))
-                    .show();
-
-                if (ret == 0) {
-                    editDialog.reinstallAllMods();
-                }
+            for (LoaderType type : new LoaderType[] { LoaderType.FABRIC, LoaderType.FORGE, LoaderType.NEOFORGE,
+                LoaderType.LEGACY_FABRIC, LoaderType.QUILT }) {
+                SideBarButton button = new SideBarButton();
+                button.addActionListener(e -> InstanceActions.run(instance, () -> {
+                    if (instance.getLoaderVersion() == null) {
+                        instance.addLoader(parent, type);
+                    } else if (instance.getLoaderVersion().getLoaderType() == type) {
+                        instance.removeLoader(parent);
+                    }
+                }));
+                loaderButtons.put(type, button);
+                sideBar.add(button);
             }
-        });
-        sideBar.add(reinstall);
+            sideBar.addSeparator();
+        }
 
-        changeLoaderVersionButton.addActionListener(e -> {
-            Instance instance = (Instance) instanceOrServer;
-            instance.changeLoaderVersion(parent);
-
-            updateUIState();
-        });
-        sideBar.add(changeLoaderVersionButton);
-        sideBar.addSeparator();
-
-        removeInstallFabricButton.addActionListener(e -> {
-            Instance instance = (Instance) instanceOrServer;
-            if (instance.getLoaderVersion() == null) {
-                instance.addLoader(parent, LoaderType.FABRIC);
-            } else {
-                instance.removeLoader(parent);
-            }
-
-            updateUIState();
-        });
-        sideBar.add(removeInstallFabricButton);
-
-        removeInstallForgeButton.addActionListener(e -> {
-            Instance instance = (Instance) instanceOrServer;
-            if (instance.getLoaderVersion() == null) {
-                instance.addLoader(parent, LoaderType.FORGE);
-            } else {
-                instance.removeLoader(parent);
-            }
-
-            updateUIState();
-        });
-        sideBar.add(removeInstallForgeButton);
-
-        removeInstallLegacyFabricButton.addActionListener(e -> {
-            Instance instance = (Instance) instanceOrServer;
-            if (instance.getLoaderVersion() == null) {
-                instance.addLoader(parent, LoaderType.LEGACY_FABRIC);
-            } else {
-                instance.removeLoader(parent);
-            }
-
-            updateUIState();
-        });
-        sideBar.add(removeInstallLegacyFabricButton);
-
-        removeInstallQuiltButton.addActionListener(e -> {
-            Instance instance = (Instance) instanceOrServer;
-            if (instance.getLoaderVersion() == null) {
-                instance.addLoader(parent, LoaderType.QUILT);
-            } else {
-                instance.removeLoader(parent);
-            }
-
-            updateUIState();
-        });
-        sideBar.add(removeInstallQuiltButton);
-        sideBar.addSeparator();
-
-        SideBarButton manageModsButton = new SideBarButton(GetText.tr("Manage Mods"));
+        SideBarButton manageModsButton = new SideBarButton(instanceOrServer.supportsPlugins()
+            ? GetText.tr("Manage Plugins") : GetText.tr("Manage Mods"));
         manageModsButton.addActionListener(e -> {
             editDialog.selectModsSection();
         });
         sideBar.add(manageModsButton);
 
-        SideBarButton manageResourcePacksButton = new SideBarButton(GetText.tr("Manage Resource Packs"));
-        manageResourcePacksButton.addActionListener(e -> {
-            editDialog.selectSection(ResourcePacksSection.class);
-        });
-        sideBar.add(manageResourcePacksButton);
+        if (instanceOrServer instanceof Instance) {
+            SideBarButton manageResourcePacksButton = new SideBarButton(GetText.tr("Manage Resource Packs"));
+            manageResourcePacksButton.addActionListener(e -> {
+                editDialog.selectSection(ResourcePacksSection.class);
+            });
+            sideBar.add(manageResourcePacksButton);
 
-        SideBarButton manageShaderPacksButton = new SideBarButton(GetText.tr("Manage Shader Packs"));
-        manageShaderPacksButton.addActionListener(e -> {
-            editDialog.selectSection(ShaderPacksSection.class);
-        });
-        sideBar.add(manageShaderPacksButton);
+            SideBarButton manageShaderPacksButton = new SideBarButton(GetText.tr("Manage Shader Packs"));
+            manageShaderPacksButton.addActionListener(e -> {
+                editDialog.selectSection(ShaderPacksSection.class);
+            });
+            sideBar.add(manageShaderPacksButton);
+        }
         sideBar.addSeparator();
         sideBar.add(Box.createVerticalGlue());
         sideBar.addSeparator();
@@ -419,35 +370,31 @@ public class InformationSection extends SectionPanel {
 
             numberOfLaunches.setText(instance.launcher.numPlays + "");
             totalTimePlayed.setText(convertDurationToHumanString(instance.launcher.totalPlayTime));
-            lastPlayed.setText(instance.launcher.lastPlayed == Instant.EPOCH ? GetText.tr("Never")
+            lastPlayed.setText(Instant.EPOCH.equals(instance.launcher.lastPlayed) ? GetText.tr("Never")
                 : getTimeAgo(instance.launcher.lastPlayed));
-            if (instance.launcher.lastPlayed != Instant.EPOCH) {
+            if (!Instant.EPOCH.equals(instance.launcher.lastPlayed)) {
                 lastPlayed.setToolTipText(formatter.format(new Date(instance.launcher.lastPlayed.toEpochMilli())));
             }
-            created.setText(instance.launcher.createdAt == Instant.EPOCH ? GetText.tr("Unknown")
+            created.setText(Instant.EPOCH.equals(instance.launcher.createdAt) ? GetText.tr("Unknown")
                 : getTimeAgo(instance.launcher.createdAt));
-            if (instance.launcher.createdAt != Instant.EPOCH) {
+            if (!Instant.EPOCH.equals(instance.launcher.createdAt)) {
                 created.setToolTipText(formatter.format(new Date(instance.launcher.createdAt.toEpochMilli())));
             }
 
-            lastUpdated.setText(instance.launcher.updatedAt == Instant.EPOCH ? GetText.tr("Never")
+            lastUpdated.setText(Instant.EPOCH.equals(instance.launcher.updatedAt) ? GetText.tr("Never")
                 : getTimeAgo(instance.launcher.updatedAt));
-            if (instance.launcher.updatedAt != Instant.EPOCH) {
+            if (!Instant.EPOCH.equals(instance.launcher.updatedAt)) {
                 lastUpdated.setToolTipText(formatter.format(new Date(instance.launcher.updatedAt.toEpochMilli())));
             } else {
                 lastUpdated.setToolTipText(null);
             }
 
-            update.setVisible(instance.isUpdatable());
+            update.setVisible(instance.isUpdatable() && editDialog.hasUpdate());
+            update.setEnabled(!isLaunchingOrLaunched && instance.launcher.isPlayable);
             reinstall.setVisible(instance.isUpdatable());
-        } else {
-            update.setVisible(false);
-            reinstall.setVisible(false);
-            changeLoaderVersionButton.setVisible(false);
-            removeInstallFabricButton.setVisible(false);
-            removeInstallForgeButton.setVisible(false);
-            removeInstallQuiltButton.setVisible(false);
-            removeInstallLegacyFabricButton.setVisible(false);
+            reinstall.setEnabled(!isLaunchingOrLaunched);
+            manage.setEnabled(!isLaunchingOrLaunched);
+            backup.setEnabled(!isLaunchingOrLaunched);
         }
 
         packLabel.setVisible(!instanceOrServer.isVanillaInstance());
@@ -486,101 +433,90 @@ public class InformationSection extends SectionPanel {
                 ? instanceOrServer.getLoaderVersion().version
                 : GetText.tr("None"));
 
-        changeLoaderVersionButton.setVisible(instanceOrServer.getLoaderVersion() != null);
         if (instanceOrServer.getLoaderVersion() != null) {
             changeLoaderVersionButton
                 .setText(GetText.tr("Change {0} Version", instanceOrServer.getLoaderVersion().getLoaderType()));
         }
 
-        removeInstallForgeButton
-            .setText(
-                instanceOrServer.getLoaderVersion() != null && instanceOrServer.getLoaderVersion().isForge()
-                    ? GetText.tr("Remove {0}", "Forge")
-                    : GetText.tr("Install {0}", "Forge"));
-        removeInstallForgeButton
-            .setEnabled(
-                instanceOrServer.getLoaderVersion() == null || instanceOrServer.getLoaderVersion().isForge());
-        if (instanceOrServer.getLoaderVersion() != null && !instanceOrServer.getLoaderVersion().isForge()) {
-            removeInstallForgeButton.setToolTipText(GetText.tr(
-                "You can only install 1 mod loader at a time. To install {0}, please remove {1}", "Forge",
-                instanceOrServer.getLoaderVersion().getLoaderType()));
-        } else {
-            removeInstallForgeButton.setToolTipText(null);
-        }
-
-        removeInstallFabricButton
-            .setText(
-                instanceOrServer.getLoaderVersion() != null && instanceOrServer.getLoaderVersion().isFabric()
-                    ? GetText.tr("Remove {0}", "Fabric")
-                    : GetText.tr("Install {0}", "Fabric"));
-        removeInstallFabricButton
-            .setEnabled(
-                instanceOrServer.getLoaderVersion() == null || instanceOrServer.getLoaderVersion().isFabric());
-        if (instanceOrServer.getLoaderVersion() != null && !instanceOrServer.getLoaderVersion().isFabric()) {
-            removeInstallFabricButton.setToolTipText(GetText.tr(
-                "You can only install 1 mod loader at a time. To install {0}, please remove {1}", "Fabric",
-                instanceOrServer.getLoaderVersion().getLoaderType()));
-        } else {
-            removeInstallFabricButton.setToolTipText(null);
-        }
-
-        removeInstallQuiltButton
-            .setText(
-                instanceOrServer.getLoaderVersion() != null && instanceOrServer.getLoaderVersion().isQuilt()
-                    ? GetText.tr("Remove {0}", "Quilt")
-                    : GetText.tr("Install {0}", "Quilt"));
-        removeInstallQuiltButton
-            .setEnabled(
-                instanceOrServer.getLoaderVersion() == null || instanceOrServer.getLoaderVersion().isQuilt());
-        if (instanceOrServer.getLoaderVersion() != null && !instanceOrServer.getLoaderVersion().isQuilt()) {
-            removeInstallQuiltButton.setToolTipText(GetText.tr(
-                "You can only install 1 mod loader at a time. To install {0}, please remove {1}", "Quilt",
-                instanceOrServer.getLoaderVersion().getLoaderType()));
-        } else {
-            removeInstallQuiltButton.setToolTipText(null);
-        }
-
-        removeInstallLegacyFabricButton
-            .setText(
-                instanceOrServer.getLoaderVersion() != null && instanceOrServer.getLoaderVersion().isLegacyFabric()
-                    ? GetText.tr("Remove {0}", "Legacy Fabric")
-                    : GetText.tr("Install {0}", "Legacy Fabric"));
-        removeInstallLegacyFabricButton.setEnabled(
-            instanceOrServer.getLoaderVersion() == null || instanceOrServer.getLoaderVersion().isLegacyFabric());
-        if (instanceOrServer.getLoaderVersion() != null && !instanceOrServer.getLoaderVersion().isLegacyFabric()) {
-            removeInstallLegacyFabricButton.setToolTipText(
-                GetText.tr("You can only install 1 mod loader at a time. To install {0}, please remove {1}",
-                    "Legacy Fabric", instanceOrServer.getLoaderVersion().getLoaderType()));
-        } else {
-            removeInstallLegacyFabricButton.setToolTipText(null);
-        }
-
-        update.setEnabled(!isLaunchingOrLaunched);
-        reinstall.setEnabled(!isLaunchingOrLaunched);
         changeLoaderVersionButton.setEnabled(!isLaunchingOrLaunched);
+        LoaderType installed = instanceOrServer.getLoaderVersion() == null ? null
+            : instanceOrServer.getLoaderVersion().getLoaderType();
+        changeLoaderVersionButton.setVisible(installed != null && available(installed));
+        loaderButtons.forEach((type, button) -> {
+            button.setVisible(installed == type || available(type));
+            button.setText(installed == type ? GetText.tr("Remove {0}", type) : GetText.tr("Install {0}", type));
+            boolean conflict = installed != null && installed != type;
+            button.setEnabled(!isLaunchingOrLaunched && !conflict);
+            button.setToolTipText(isLaunchingOrLaunched ? GetText.tr("This cannot be done while Minecraft is running")
+                : conflict ? GetText.tr("You can only install 1 mod loader at a time. To install {0}, please remove {1}",
+                    type, installed) : null);
+        });
+    }
 
-        update.setToolTipText(
-            !isLaunchingOrLaunched ? null : GetText.tr("This cannot be done while Minecraft is running"));
-        reinstall.setToolTipText(
-            !isLaunchingOrLaunched ? null : GetText.tr("This cannot be done while Minecraft is running"));
-        changeLoaderVersionButton.setToolTipText(
-            !isLaunchingOrLaunched ? null : GetText.tr("This cannot be done while Minecraft is running"));
+    private boolean available(LoaderType type) {
+        String prefix = "loaders." + type.name().replace("_", "").toLowerCase(Locale.ROOT);
+        return ConfigManager.getConfigItem(prefix + ".enabled", type != LoaderType.QUILT)
+            && !ConfigManager.getConfigItem(prefix + ".disabledMinecraftVersions", new ArrayList<String>())
+                .contains(instanceOrServer.getMinecraftVersion());
+    }
 
-        if (isLaunchingOrLaunched) {
-            update.setEnabled(false);
-            reinstall.setEnabled(false);
-            changeLoaderVersionButton.setEnabled(false);
-            removeInstallFabricButton.setEnabled(false);
-            removeInstallForgeButton.setEnabled(false);
-            removeInstallQuiltButton.setEnabled(false);
-            removeInstallLegacyFabricButton.setEnabled(false);
-
-            removeInstallFabricButton.setToolTipText(GetText.tr("This cannot be done while Minecraft is running"));
-            removeInstallForgeButton.setToolTipText(GetText.tr("This cannot be done while Minecraft is running"));
-            removeInstallQuiltButton.setToolTipText(GetText.tr("This cannot be done while Minecraft is running"));
-            removeInstallLegacyFabricButton
-                .setToolTipText(GetText.tr("This cannot be done while Minecraft is running"));
+    private void addInstanceMenus(JPanel panel, Instance instance) {
+        JPopupMenu actions = new JPopupMenu();
+        item(actions, GetText.tr("Rename"), () -> InstanceActions.run(instance, instance::startRename));
+        if (instance.canChangeDescription()) {
+            item(actions, GetText.tr("Change Description"), () -> InstanceActions.run(instance, () -> {
+                instance.startChangeDescription();
+                InstanceManager.updateInstance(instance);
+            }));
         }
+        item(actions, GetText.tr("Change Image"), () -> InstanceActions.run(instance, () -> {
+            instance.startChangeImage();
+            InstanceManager.updateInstance(instance);
+        }));
+        item(actions, GetText.tr("Clone"), () -> InstanceActions.run(instance, instance::startClone));
+        menu(panel, manage, actions);
+
+        JPopupMenu backups = new JPopupMenu();
+        item(backups, GetText.tr("Normal Backup"),
+            () -> InstanceActions.run(instance, () -> instance.backup(BackupMode.NORMAL)));
+        item(backups, GetText.tr("Normal + Mods Backup"),
+            () -> InstanceActions.run(instance, () -> instance.backup(BackupMode.NORMAL_PLUS_MODS)));
+        item(backups, GetText.tr("Full Backup"),
+            () -> InstanceActions.run(instance, () -> instance.backup(BackupMode.FULL)));
+        menu(panel, backup, backups);
+
+        JPopupMenu files = new JPopupMenu();
+        item(files, GetText.tr("Open Resources"), () -> InstanceActions.openResources(instance));
+        item(files, GetText.tr("Open instance.json"), () -> OS.openFile(instance.getRoot().resolve("instance.json")));
+        menu(panel, new JButton(GetText.tr("Open")), files);
+
+        JPopupMenu links = new JPopupMenu();
+        link(links, GetText.tr("Website"), instance.getWebsiteUrl());
+        link(links, GetText.tr("Discord"), instance.getDiscordInviteUrl());
+        link(links, GetText.tr("Support"), instance.getSupportUrl());
+        link(links, GetText.tr("Wiki"), instance.getWikiUrl());
+        link(links, GetText.tr("Source"), instance.getSourceUrl());
+        if (links.getComponentCount() > 0) {
+            menu(panel, new JButton(GetText.tr("Get Help")), links);
+        }
+    }
+
+    private static void menu(JPanel panel, JButton button, JPopupMenu popup) {
+        button.addActionListener(e -> popup.show(button, 0, button.getHeight()));
+        panel.add(Box.createHorizontalStrut(5));
+        panel.add(button);
+    }
+
+    private static void link(JPopupMenu popup, String label, String url) {
+        if (url != null && !url.trim().isEmpty()) {
+            item(popup, label, () -> OS.openWebBrowser(url));
+        }
+    }
+
+    private static void item(JPopupMenu popup, String label, Runnable action) {
+        JMenuItem item = new JMenuItem(label);
+        item.addActionListener(e -> action.run());
+        popup.add(item);
     }
 
     public String convertDurationToHumanString(Duration duration) {

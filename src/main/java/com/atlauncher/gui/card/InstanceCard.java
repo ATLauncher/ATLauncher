@@ -23,13 +23,9 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
-import java.nio.file.Path;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
-import javax.swing.JFileChooser;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
@@ -40,7 +36,6 @@ import javax.swing.JTextArea;
 import org.mini2Dx.gettext.GetText;
 
 import com.atlauncher.App;
-import com.atlauncher.builders.HTMLBuilder;
 import com.atlauncher.constants.Constants;
 import com.atlauncher.data.BackupMode;
 import com.atlauncher.data.Instance;
@@ -50,9 +45,9 @@ import com.atlauncher.gui.components.ImagePanel;
 import com.atlauncher.gui.dialogs.ProgressDialog;
 import com.atlauncher.gui.dialogs.editinstancedialog.EditDialog;
 import com.atlauncher.gui.dialogs.editinstancedialog.ExportSection;
+import com.atlauncher.gui.dialogs.editinstancedialog.InstanceActions;
 import com.atlauncher.gui.dialogs.editinstancedialog.SectionPanel;
 import com.atlauncher.gui.dialogs.editinstancedialog.SettingsSection;
-import com.atlauncher.managers.AccountManager;
 import com.atlauncher.managers.DialogManager;
 import com.atlauncher.managers.InstanceManager;
 import com.atlauncher.network.Analytics;
@@ -111,8 +106,6 @@ public class InstanceCard extends CollapsiblePanel {
     private final JMenuItem sourceLinkMenuItem = new JMenuItem(GetText.tr("Source"));
     private final DropDownButton getHelpButton = new DropDownButton(GetText.tr("Get Help"), getHelpPopupMenu);
 
-    private final JMenuItem renameMenuItem = new JMenuItem(GetText.tr("Rename"));
-    private EditDialog editDialog = null;
 
     private final boolean hasUpdate;
 
@@ -142,7 +135,7 @@ public class InstanceCard extends CollapsiblePanel {
                 @Override
                 public void mouseClicked(MouseEvent e) {
                     if (e.getClickCount() == 2) {
-                        instance.startChangeDescription();
+                        InstanceActions.run(instance, instance::startChangeDescription);
                         descArea.setText(instance.getPackDescription());
                     }
                 }
@@ -221,12 +214,7 @@ public class InstanceCard extends CollapsiblePanel {
     }
 
     private void setupOpenPopupMenus() {
-        openResourceMenuItem.addActionListener(e -> {
-            DialogManager.okDialog().setTitle(GetText.tr("Reminder"))
-                .setContent(GetText.tr("You may not distribute ANY resources."))
-                .setType(DialogManager.WARNING).show();
-            OS.openFileExplorer(instance.getMinecraftJarLibraryPath());
-        });
+        openResourceMenuItem.addActionListener(e -> InstanceActions.openResources(instance));
         openPopupMenu.add(openResourceMenuItem);
 
         openInstanceJsonMenuItem.addActionListener(e -> {
@@ -263,28 +251,18 @@ public class InstanceCard extends CollapsiblePanel {
             }
         }
 
-        normalBackupMenuItem.addActionListener(e -> instance.backup(BackupMode.NORMAL));
+        normalBackupMenuItem.addActionListener(e -> InstanceActions.run(instance, () -> instance.backup(BackupMode.NORMAL)));
         backupPopupMenu.add(normalBackupMenuItem);
 
-        normalPlusModsBackupMenuItem.addActionListener(e -> instance.backup(BackupMode.NORMAL_PLUS_MODS));
+        normalPlusModsBackupMenuItem.addActionListener(e -> InstanceActions.run(instance, () -> instance.backup(BackupMode.NORMAL_PLUS_MODS)));
         backupPopupMenu.add(normalPlusModsBackupMenuItem);
 
-        fullBackupMenuItem.addActionListener(e -> instance.backup(BackupMode.FULL));
+        fullBackupMenuItem.addActionListener(e -> InstanceActions.run(instance, () -> instance.backup(BackupMode.FULL)));
         backupPopupMenu.add(fullBackupMenuItem);
     }
 
     private void addActionListeners() {
-        this.updateButton.addActionListener(e -> {
-            if (AccountManager.getSelectedAccount() == null) {
-                DialogManager.okDialog().setTitle(GetText.tr("No Account Selected"))
-                    .setContent(GetText.tr("Cannot update pack as you have no account selected."))
-                    .setType(DialogManager.ERROR).show();
-                return;
-            }
-
-            Analytics.trackEvent(AnalyticsEvent.forInstanceEvent("instance_update", instance));
-            instance.update();
-        });
+        this.updateButton.addActionListener(e -> InstanceActions.update(instance, App.launcher.getParent()));
         this.editButton.addActionListener(e -> {
             Analytics.trackEvent(AnalyticsEvent.forInstanceEvent("instance_edit", instance));
 
@@ -299,7 +277,7 @@ public class InstanceCard extends CollapsiblePanel {
 
             openEditInstanceDialog(SettingsSection.class);
         });
-        this.deleteButton.addActionListener(e -> {
+        this.deleteButton.addActionListener(e -> InstanceActions.run(instance, () -> {
             int ret = DialogManager.yesNoDialog(false).setTitle(GetText.tr("Delete Instance"))
                 .setContent(
                     GetText.tr("Are you sure you want to delete the instance \"{0}\"?", instance.launcher.name))
@@ -316,7 +294,7 @@ public class InstanceCard extends CollapsiblePanel {
                 }));
                 dialog.start();
             }
-        });
+        }));
         this.exportButton.addActionListener(e -> {
             Analytics.trackEvent(AnalyticsEvent.forInstanceEvent("instance_export", instance));
             openEditInstanceDialog(ExportSection.class);
@@ -328,81 +306,11 @@ public class InstanceCard extends CollapsiblePanel {
     }
 
     private void openEditInstanceDialog(Class<? extends SectionPanel> selectedSection) {
-        if (editDialog == null) {
-            editDialog = new EditDialog(instance, selectedSection);
-            editDialog.addWindowListener(new WindowAdapter() {
-                @Override
-                public void windowClosed(WindowEvent e) {
-                    editDialog = null;
-                }
-            });
-        } else {
-            editDialog.requestFocus();
-
-            if (selectedSection != null) {
-                editDialog.selectSection(selectedSection);
-            }
-        }
-
+        EditDialog.open(instance, selectedSection);
     }
 
     private void play(boolean offline) {
-        if (!instance.launcher.isPlayable) {
-            DialogManager.okDialog().setTitle(GetText.tr("Instance Corrupt"))
-                .setContent(GetText
-                    .tr("Cannot play instance as it's corrupted. Please reinstall, update or delete it."))
-                .setType(DialogManager.ERROR).show();
-            return;
-        }
-
-        if (!App.settings.ignoreJavaOnInstanceLaunch && instance.shouldShowWrongJavaWarning()) {
-            DialogManager.okDialog().setTitle(GetText.tr("Cannot launch instance due to your Java version"))
-                .setContent(new HTMLBuilder().center().text(GetText.tr(
-                    "There was an issue launching this instance.<br/><br/>This version of the pack requires a Java version which you are not using.<br/><br/>Please install that version of Java and try again.<br/><br/>Java version needed: {0}",
-                    instance.launcher.java.getVersionString())).build())
-                .setType(DialogManager.ERROR).show();
-            return;
-        }
-
-        if (hasUpdate && !instance.hasLatestUpdateBeenIgnored()) {
-            int ret = DialogManager.yesNoDialog().setTitle(GetText.tr("Update Available"))
-                .setContent(new HTMLBuilder().center()
-                    .text(GetText.tr(
-                        "An update is available for this instance.<br/><br/>Do you want to update now?"))
-                    .build())
-                .addOption(GetText.tr("Ignore This Update"))
-                .addOption(GetText.tr("Don't Remind Me Again")).setType(DialogManager.INFO)
-                .show();
-
-            if (ret == 0) {
-                if (AccountManager.getSelectedAccount() == null) {
-                    DialogManager.okDialog().setTitle(GetText.tr("No Account Selected"))
-                        .setContent(GetText.tr("Cannot update pack as you have no account selected."))
-                        .setType(DialogManager.ERROR).show();
-                } else {
-                    Analytics.trackEvent(AnalyticsEvent.forInstanceEvent("instance_update", instance));
-                    instance.update();
-                }
-            } else if (ret == 1 || ret == DialogManager.CLOSED_OPTION || ret == 2 || ret == 3) {
-                if (ret == 2) {
-                    instance.ignoreUpdate();
-                } else if (ret == 3) {
-                    instance.ignoreAllUpdates();
-                }
-
-                if (!App.launcher.minecraftLaunched) {
-                    if (instance.launch()) {
-                        App.launcher.setMinecraftLaunched(true);
-                    }
-                }
-            }
-        } else {
-            if (!App.launcher.minecraftLaunched) {
-                if (instance.launch(offline)) {
-                    App.launcher.setMinecraftLaunched(true);
-                }
-            }
-        }
+        InstanceActions.play(instance, offline, hasUpdate, App.launcher.getParent());
     }
 
     private void addMouseListeners() {
@@ -420,19 +328,19 @@ public class InstanceCard extends CollapsiblePanel {
 
                     JMenuItem playOfflineButton = new JMenuItem(GetText.tr("Play Offline"));
                     playOfflineButton.addActionListener(l -> play(true));
-                    rightClickMenu.add(playOnlineButton);
+                    rightClickMenu.add(playOfflineButton);
 
                     if (instance.isUpdatable()) {
                         rightClickMenu.addSeparator();
                     }
 
                     JMenuItem reinstallItem = new JMenuItem(GetText.tr("Reinstall"));
-                    reinstallItem.addActionListener(l -> instance.startReinstall());
+                    reinstallItem.addActionListener(l -> InstanceActions.run(instance, instance::startReinstall));
                     reinstallItem.setVisible(instance.isUpdatable());
                     rightClickMenu.add(reinstallItem);
 
                     JMenuItem updateItem = new JMenuItem(GetText.tr("Update"));
-                    updateItem.addActionListener(l -> instance.update());
+                    updateItem.addActionListener(l -> InstanceActions.update(instance, App.launcher.getParent()));
                     updateItem.setVisible(instance.isUpdatable());
                     updateItem.setEnabled(hasUpdate && instance.launcher.isPlayable);
                     rightClickMenu.add(updateItem);
@@ -440,29 +348,17 @@ public class InstanceCard extends CollapsiblePanel {
                     rightClickMenu.addSeparator();
 
                     JMenuItem supportPackItem = new JMenuItem(GetText.tr("Create Support Pack"));
-                    supportPackItem.addActionListener(l -> {
-                        JFileChooser chooser = new JFileChooser();
-                        chooser.setDialogTitle(GetText.tr("Choose location to save support pack"));
-                        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-                        chooser.setAcceptAllFileFilterUsed(false);
-
-                        if (chooser.showSaveDialog(App.launcher.getParent()) == JFileChooser.APPROVE_OPTION) {
-                            Path finalPath = instance.createSupportPack(chooser.getSelectedFile().toPath());
-                            if (finalPath != null) {
-                                App.TOASTER.pop(GetText.tr("Support pack created"));
-                                OS.openFileExplorer(finalPath);
-                            }
-                        }
-                    });
+                    supportPackItem.addActionListener(l ->
+                        InstanceActions.createSupportPack(instance, App.launcher.getParent()));
                     rightClickMenu.add(supportPackItem);
 
                     JMenuItem renameItem = new JMenuItem(GetText.tr("Rename"));
-                    renameMenuItem.addActionListener(l -> instance.startRename());
+                    renameItem.addActionListener(l -> InstanceActions.run(instance, instance::startRename));
                     rightClickMenu.add(renameItem);
 
                     JMenuItem changeDescriptionItem = new JMenuItem(GetText.tr("Change Description"));
                     changeDescriptionItem.addActionListener(l -> {
-                        instance.startChangeDescription();
+                        InstanceActions.run(instance, instance::startChangeDescription);
                         descArea.setText(instance.launcher.description);
                     });
                     changeDescriptionItem.setVisible(instance.canChangeDescription());
@@ -470,13 +366,13 @@ public class InstanceCard extends CollapsiblePanel {
 
                     JMenuItem changeImageItem = new JMenuItem(GetText.tr("Change Image"));
                     changeImageItem.addActionListener(l -> {
-                        instance.startChangeImage();
+                        InstanceActions.run(instance, instance::startChangeImage);
                         image.setImage(instance.getImage().getImage());
                     });
                     rightClickMenu.add(changeImageItem);
 
                     JMenuItem cloneItem = new JMenuItem(GetText.tr("Clone"));
-                    cloneItem.addActionListener(l -> instance.startClone());
+                    cloneItem.addActionListener(l -> InstanceActions.run(instance, instance::startClone));
                     rightClickMenu.add(cloneItem);
                     rightClickMenu.show(image, e.getX(), e.getY());
                 }

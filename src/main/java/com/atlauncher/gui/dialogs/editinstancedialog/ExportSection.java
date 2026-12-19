@@ -61,6 +61,7 @@ import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.Utils;
 
 public class ExportSection extends SectionPanel {
+    private final JButton exportButton = new JButton(GetText.tr("Export"));
     private final List<String> overrides = new ArrayList<>();
 
     private final JPanel topPanel = new JPanel();
@@ -74,8 +75,17 @@ public class ExportSection extends SectionPanel {
     public ExportSection(Window parent, ModManagement instance) {
         super(parent, instance);
 
-        setupComponents();
-        resetOverrides();
+        if (!(parent instanceof EditDialog)) {
+            onSelected();
+        }
+    }
+
+    @Override
+    void onSelected() {
+        if (getComponentCount() == 0) {
+            setupComponents();
+            resetOverrides();
+        }
     }
 
     private void setupComponents() {
@@ -253,7 +263,6 @@ public class ExportSection extends SectionPanel {
         // bottom panel
         bottomPanel.setLayout(new FlowLayout());
 
-        JButton exportButton = new JButton(GetText.tr("Export"));
         exportButton.addActionListener(arg0 -> {
             instance.scanMissingMods(parent);
 
@@ -371,5 +380,6 @@ public class ExportSection extends SectionPanel {
 
     @Override
     public void updateUIState() {
+        exportButton.setEnabled(!isLaunchingOrLaunched);
     }
 }

@@ -978,6 +978,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
         prepareDialog.start();
 
         if (!Boolean.TRUE.equals(prepareDialog.getReturnValue())) {
+            MinecraftLaunchManager.minecraftLaunchFailed(this, "Failed to prepare instance");
             Analytics.trackEvent(AnalyticsEvent.forInstanceLaunchFailed(this, offline, "prepare_failure"));
             LogManager.error(
                 "Failed to prepare instance " + this.launcher.name + " for launch. Check the logs and try again.");
@@ -1065,6 +1066,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
                     return;
                 }
 
+                MinecraftLaunchManager.minecraftLaunched(this, account, process);
                 Analytics.trackEvent(AnalyticsEvent.forInstanceLaunched(this, offline));
 
                 if (this.getPack() != null && this.getPack().isLoggingEnabled() && !this.launcher.isDev
@@ -1121,7 +1123,6 @@ public class Instance extends MinecraftVersion implements ModManagement {
                     exitValue = process.waitFor();
                     log.finish(exitValue);
                 }
-                MinecraftLaunchManager.minecraftClosed(this);
                 App.launcher.hideKillMinecraft();
                 if (App.launcher.getParent() != null && App.settings.keepLauncherOpen) {
                     App.launcher.getParent().setVisible(true);
@@ -1186,12 +1187,14 @@ public class Instance extends MinecraftVersion implements ModManagement {
                 if (usesCustomMinecraftJar() && Files.exists(getCustomMinecraftJarLibraryPath())) {
                     FileUtils.delete(getCustomMinecraftJarLibraryPath());
                 }
+                MinecraftLaunchManager.minecraftClosed(this);
                 if (!App.settings.keepLauncherOpen) {
                     Analytics.endSession();
                     System.exit(0);
                 }
             } catch (Exception e1) {
                 LogManager.logStackTrace(e1);
+                MinecraftLaunchManager.minecraftLaunchFailed(this, e1.getMessage());
                 Analytics.trackEvent(AnalyticsEvent.forInstanceLaunchFailed(this, offline, "exception"));
                 App.launcher.setMinecraftLaunched(false);
                 if (App.launcher.getParent() != null) {
@@ -2049,6 +2052,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
             InstanceManager.updateInstance(this);
             return true;
         } else {
+            this.ROOT = oldDir.toPath();
             this.launcher.name = oldName;
             return false;
         }
@@ -2253,6 +2257,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
         return launcher.technicModpack != null && launcher.technicModpack.solder != null;
     }
 
+    @Override
     public boolean isVanillaInstance() {
         return launcher.vanillaInstance;
     }
@@ -2922,7 +2927,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
     }
 
     public boolean isQuickPlaySupported(QuickPlayOption quickPlayOption) {
-        if (quickPlayOption.argumentRuleValue == null) {
+        if (quickPlayOption.argumentRuleValue == null || arguments == null || arguments.game == null) {
             return false;
         }
         return arguments.game.stream().anyMatch(

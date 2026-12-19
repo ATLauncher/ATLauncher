@@ -23,13 +23,9 @@ import java.awt.Window;
 import javax.swing.JPanel;
 import javax.swing.border.EmptyBorder;
 
-import com.atlauncher.data.AbstractAccount;
-import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
-import com.atlauncher.evnt.listener.MinecraftLaunchListener;
-import com.atlauncher.evnt.manager.MinecraftLaunchManager;
 
-public abstract class SectionPanel extends JPanel implements MinecraftLaunchListener {
+public abstract class SectionPanel extends JPanel {
     protected final Window parent;
     protected final ModManagement instanceOrServer;
     protected boolean isLaunchingOrLaunched = false;
@@ -44,49 +40,14 @@ public abstract class SectionPanel extends JPanel implements MinecraftLaunchList
         setLayout(new BorderLayout());
     }
 
-    @Override
-    public void addNotify() {
-        super.addNotify();
-        MinecraftLaunchManager.addListener(this);
+    final void setGameActive(boolean active) {
+        isLaunchingOrLaunched = active;
+        updateUIState();
     }
 
-    @Override
-    public void removeNotify() {
-        MinecraftLaunchManager.removeListener(this);
-        super.removeNotify();
+    // Called when this tab becomes active, including direct entry from the instance card.
+    void onSelected() {
     }
 
     public abstract void updateUIState();
-
-    @Override
-    public void minecraftLaunching(Instance instance) {
-        if (instance == this.instanceOrServer) {
-            isLaunchingOrLaunched = true;
-            updateUIState();
-        }
-    }
-
-    @Override
-    public void minecraftLaunchFailed(Instance instance, String reason) {
-        if (instance == this.instanceOrServer) {
-            isLaunchingOrLaunched = false;
-            updateUIState();
-        }
-    }
-
-    @Override
-    public void minecraftLaunched(Instance instance, AbstractAccount account, Process process) {
-        if (instance == this.instanceOrServer) {
-            isLaunchingOrLaunched = true;
-            updateUIState();
-        }
-    }
-
-    @Override
-    public void minecraftClosed(Instance instance) {
-        if (instance == this.instanceOrServer) {
-            isLaunchingOrLaunched = false;
-            updateUIState();
-        }
-    }
 }

@@ -61,6 +61,8 @@ import com.atlauncher.gui.dialogs.BrowserDownloadDialog;
 import com.atlauncher.themes.ATLauncherLaf;
 import com.atlauncher.utils.Pair;
 
+import io.github.asyncronous.toast.Toaster;
+
 @Tag("ui")
 class CheckForUpdatesDialogTest {
     @TempDir
@@ -106,12 +108,14 @@ class CheckForUpdatesDialogTest {
             }
         };
 
+        Toaster originalToaster = App.TOASTER;
         Settings originalSettings = App.settings;
         ATLauncherLaf originalTheme = App.THEME;
         boolean originalDisableAnalytics = App.disableAnalytics;
         JFrame owner = onEdt(JFrame::new);
         Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.WINDOW_EVENT_MASK);
         try {
+            App.TOASTER = mock(Toaster.class);
             App.settings = new Settings();
             App.settings.customDownloadsPath = downloads.toString();
             App.THEME = new ATLauncherLaf();
@@ -139,6 +143,7 @@ class CheckForUpdatesDialogTest {
                 return null;
             });
             assertFalse(onEdt(dialog::isShowing));
+            verify(App.TOASTER).pop(any(String.class));
             verify(instance, never()).reinstallModFromCurseForge(eq(manualMod), eq(project), eq(manualFile), any());
         } finally {
             releaseAutomatic.countDown();
@@ -147,6 +152,7 @@ class CheckForUpdatesDialogTest {
                 owner.dispose();
                 return null;
             });
+            App.TOASTER = originalToaster;
             App.settings = originalSettings;
             App.THEME = originalTheme;
             App.disableAnalytics = originalDisableAnalytics;

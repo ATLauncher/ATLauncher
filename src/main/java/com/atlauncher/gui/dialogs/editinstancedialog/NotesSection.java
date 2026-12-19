@@ -51,6 +51,8 @@ public class NotesSection extends SectionPanel {
     public final JCheckBox wrapCheckBox = new JCheckBox(GetText.tr("Wrap Text"));
     private int lastSearchIndex = 0;
     private final JScrollPane noteScrollPane = new JScrollPane();
+    private String savedText;
+    private boolean savedWrap;
     private Timer saveTimer = null;
     private final String saveLabelText = GetText.tr("Saved when window closed or press '{0} + S'",
         OS.isMac() ? "Cmd" : "Ctrl");
@@ -114,7 +116,6 @@ public class NotesSection extends SectionPanel {
         wrapCheckBox.setSelected(instanceOrServer.shouldWrapNotes());
         wrapCheckBox.addActionListener(e -> {
             noteTextArea.setLineWrap(wrapCheckBox.isSelected());
-            instanceOrServer.setShouldWrapNotes(wrapCheckBox.isSelected());
         });
 
         saveLabel.setFont(saveLabel.getFont().deriveFont(12f));
@@ -128,6 +129,8 @@ public class NotesSection extends SectionPanel {
         add(topPanel, BorderLayout.NORTH);
 
         noteTextArea.setText(instanceOrServer.getNotes());
+        savedText = noteTextArea.getText();
+        savedWrap = wrapCheckBox.isSelected();
         noteTextArea.setLineWrap(instanceOrServer.shouldWrapNotes());
         noteTextArea.addKeyListener(new KeyAdapter() {
             @Override
@@ -148,10 +151,38 @@ public class NotesSection extends SectionPanel {
         add(noteScrollPane, BorderLayout.CENTER);
     }
 
-    public void saveNotes() {
-        instanceOrServer.setNotes(noteTextArea.getText());
-        instanceOrServer.save();
+    void restoreDraft(NotesSection previous) {
+        if (!previous.getNotes().equals(previous.savedText)) {
+            noteTextArea.setText(previous.getNotes());
+        }
+        if (previous.wrapCheckBox.isSelected() != previous.savedWrap) {
+            wrapCheckBox.setSelected(previous.wrapCheckBox.isSelected());
+            noteTextArea.setLineWrap(wrapCheckBox.isSelected());
+        }
+    }
 
+    void saveIfChanged() {
+        if (!((EditDialog) parent).isCurrent(instanceOrServer)) {
+            return;
+        }
+        boolean textChanged = !getNotes().equals(savedText);
+        boolean wrapChanged = wrapCheckBox.isSelected() != savedWrap;
+        if (!textChanged && !wrapChanged) {
+            return;
+        }
+        if (textChanged) {
+            instanceOrServer.setNotes(getNotes());
+        }
+        if (wrapChanged) {
+            instanceOrServer.setShouldWrapNotes(wrapCheckBox.isSelected());
+        }
+        instanceOrServer.save();
+        savedText = getNotes();
+        savedWrap = wrapCheckBox.isSelected();
+    }
+
+    public void saveNotes() {
+        saveIfChanged();
         saveLabel.setText(GetText.tr("Saved"));
 
         if (saveTimer != null && saveTimer.isRunning()) {

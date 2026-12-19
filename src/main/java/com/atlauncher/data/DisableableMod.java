@@ -600,6 +600,21 @@ public class DisableableMod implements Serializable {
         return InternalModMetadataUtils.parseManifestMfFile(manifestMfString);
     }
 
+    // Name/version lookups populate internalModMetadata, including negative cache entries.
+    // Give background readers a private cache so a concurrent instance save sees a stable map.
+    public DisableableMod copyForMetadataLookup() {
+        DisableableMod copy = new DisableableMod();
+        copy.name = name;
+        copy.version = version;
+        copy.type = type;
+        copy.modrinthProject = modrinthProject;
+        copy.modrinthVersion = modrinthVersion;
+        copy.curseForgeProject = curseForgeProject;
+        copy.curseForgeFile = curseForgeFile;
+        copy.internalModMetadata.putAll(internalModMetadata);
+        return copy;
+    }
+
     public void scanInternalModMetadata(Path path) {
         PerformanceManager.start(String.format("scanInternalModMetadata::%s", path.getFileName().toString()));
         getMcModInfoFile(path);

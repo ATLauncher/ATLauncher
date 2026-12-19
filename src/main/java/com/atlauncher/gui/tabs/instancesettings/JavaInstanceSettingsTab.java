@@ -25,6 +25,7 @@ import java.awt.event.ItemEvent;
 import java.io.File;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.Optional;
 
 import javax.swing.BorderFactory;
@@ -43,6 +44,7 @@ import javax.swing.JTextField;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import javax.swing.border.Border;
 import javax.swing.text.AbstractDocument;
 import javax.swing.text.AttributeSet;
@@ -60,6 +62,7 @@ import com.atlauncher.data.minecraft.JavaRuntime;
 import com.atlauncher.gui.components.JLabelWithHover;
 import com.atlauncher.managers.DialogManager;
 import com.atlauncher.utils.ComboItem;
+import com.atlauncher.managers.LogManager;
 import com.atlauncher.utils.Java;
 import com.atlauncher.utils.OS;
 import com.atlauncher.utils.Utils;
@@ -238,32 +241,43 @@ public class JavaInstanceSettingsTab extends JPanel {
         JComboBox<ComboItem<JavaInfo>> installedJavasComboBox = new JComboBox<>();
         installedJavasComboBox.setPreferredSize(new Dimension(516, 24));
         installedJavasComboBox.addItem(new ComboItem<>(null, GetText.tr("Use Launcher Default")));
-        List<JavaInfo> installedJavas = Java.getInstalledJavas();
-        int selectedIndex = 0;
-
-        for (JavaInfo javaInfo : installedJavas) {
-            installedJavasComboBox.addItem(new ComboItem<>(javaInfo, javaInfo.toString()));
-
-            if (javaInfo.rootPath
-                    .equalsIgnoreCase(getIfNotNull(this.instance.launcher.javaPath, App.settings.javaPath))) {
-                selectedIndex = installedJavasComboBox.getItemCount() - 2;
+        // Java discovery can walk directories and probe executables. Keep manual entry available meanwhile.
+        new SwingWorker<List<JavaInfo>, Void>() {
+            @Override
+            protected List<JavaInfo> doInBackground() {
+                return Java.getInstalledJavas();
             }
-        }
 
-        if (installedJavasComboBox.getItemCount() != 1) {
-            installedJavasComboBox.setSelectedIndex(selectedIndex);
-            installedJavasComboBox.addActionListener(e -> {
-                JavaInfo selectedItem = ((ComboItem<JavaInfo>) installedJavasComboBox.getSelectedItem()).getValue();
-
-                if (selectedItem == null) {
-                    javaPath.setText("");
-                } else {
-                    javaPath.setText(selectedItem.rootPath);
+            @Override
+            protected void done() {
+                if (!javaPathPanelTop.isDisplayable()) {
+                    return;
                 }
-            });
-
-            javaPathPanelTop.add(installedJavasComboBox);
-        }
+                try {
+                    for (JavaInfo javaInfo : get()) {
+                        installedJavasComboBox.addItem(new ComboItem<>(javaInfo, javaInfo.toString()));
+                        if (javaInfo.rootPath.equalsIgnoreCase(javaPath.getText())) {
+                            installedJavasComboBox.setSelectedIndex(installedJavasComboBox.getItemCount() - 1);
+                        }
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (ExecutionException e) {
+                    LogManager.logStackTrace("Failed to find installed Java runtimes", e);
+                    return;
+                }
+                if (installedJavasComboBox.getItemCount() > 1) {
+                    installedJavasComboBox.addActionListener(e -> {
+                        JavaInfo selected = ((ComboItem<JavaInfo>) installedJavasComboBox.getSelectedItem()).getValue();
+                        javaPath.setText(selected == null ? "" : selected.rootPath);
+                    });
+                    javaPathPanelTop.add(installedJavasComboBox);
+                    javaPathPanelTop.revalidate();
+                    javaPathPanelTop.repaint();
+                }
+            }
+        }.execute();
 
         javaPathPanelBottom.add(javaPath);
         javaPathPanelBottom.add(Box.createHorizontalStrut(5));

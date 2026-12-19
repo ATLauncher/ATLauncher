@@ -199,7 +199,7 @@ public class InstancesTabViewModel implements IInstancesTabViewModel, SettingsLi
      * @param instance Instance to check for
      * @return an Observable that tells you if the instance has an update or not
      */
-    public Observable<Boolean> getHasUpdateObservable(Instance instance) {
+    public static Observable<Boolean> getHasUpdateObservable(Instance instance) {
         if (instance.launcher.vanillaInstance) {
             // must be reinstalled
             return BehaviorSubject.createDefault(false);

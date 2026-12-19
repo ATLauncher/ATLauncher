@@ -23,8 +23,6 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -73,7 +71,6 @@ public class ServerCard extends CollapsiblePanel {
     private final JMenuItem sourceLinkMenuItem = new JMenuItem(GetText.tr("Source"));
     private final DropDownButton getHelpButton = new DropDownButton(GetText.tr("Get Help"), getHelpPopupMenu);
 
-    private EditDialog editDialog = null;
 
     public ServerCard(Server server) {
         super(server);
@@ -189,18 +186,7 @@ public class ServerCard extends CollapsiblePanel {
     }
 
     private void openEditServerDialog() {
-        if (editDialog == null) {
-            editDialog = new EditDialog(server, null);
-            editDialog.addWindowListener(new WindowAdapter() {
-                @Override
-                public void windowClosed(WindowEvent e) {
-                    editDialog = null;
-                }
-            });
-        } else {
-            editDialog.requestFocus();
-        }
-
+        EditDialog.open(server, null);
     }
 
     private void addMouseListeners() {

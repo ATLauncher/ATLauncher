@@ -18,6 +18,7 @@
 package com.atlauncher.gui.dialogs.editinstancedialog;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Point;
@@ -42,20 +43,20 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JCheckBox;
+import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
@@ -68,6 +69,7 @@ import javax.swing.RowFilter;
 import javax.swing.RowSorter;
 import javax.swing.SortOrder;
 import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.ListSelectionEvent;
 import javax.swing.event.ListSelectionListener;
@@ -92,6 +94,7 @@ import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.dbus.DBusUtils;
 import com.atlauncher.gui.dialogs.AddModsDialog;
 import com.atlauncher.gui.dialogs.ProgressDialog;
+import com.atlauncher.gui.panels.LoadingPanel;
 import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.network.Analytics;
@@ -105,7 +108,15 @@ import com.formdev.flatlaf.icons.FlatSearchIcon;
 public class DisableableModsSection extends SectionPanel {
     private final JTextField searchField = new JTextField(16);
     private final JPopupMenu tableContextMenu = new JPopupMenu();
-    private DefaultTableModel tableModel;
+    private final CardLayout contentLayout = new CardLayout();
+    private final JPanel content = new JPanel(contentLayout);
+    private LoadingPanel loadingPanel;
+    private ModTableLoader prefetched;
+    private boolean requested;
+    private SwingWorker<Void, Void> scan;
+    private boolean loaded;
+    private Runnable afterLoad;
+    private ModTableModel tableModel;
     private final JTable table = new JTable();
     private boolean ignoreTableEvents = false;
     private TableRowSorter<DefaultTableModel> sorter;
@@ -260,33 +271,7 @@ public class DisableableModsSection extends SectionPanel {
         splitPane.setEnabled(false);
         splitPane.setResizeWeight(1.0);
 
-        tableModel = new DefaultTableModel(new Object[][] {}, new String[] {
-            "", GetText.tr("Enabled?"), GetText.tr("Name"), GetText.tr("Version"), GetText.tr("Last Change")
-        }) {
-            @Override
-            public Class<?> getColumnClass(int columnIndex) {
-                if (columnIndex == 0) {
-                    return DisableableMod.class;
-                }
-
-                if (columnIndex == 1) {
-                    return Boolean.class;
-                }
-
-                if (columnIndex == 4) {
-                    return Date.class;
-                }
-
-                return String.class;
-            }
-
-            @Override
-            public boolean isCellEditable(int rowIndex, int columnIndex) {
-                return !isLaunchingOrLaunched && columnIndex == 1;
-            }
-        };
-
-        refreshTableModel();
+        tableModel = new ModTableModel();
 
         tableModel.addTableModelListener(new TableModelListener() {
             @Override
@@ -306,7 +291,6 @@ public class DisableableModsSection extends SectionPanel {
         table.setShowVerticalLines(false);
         table.setDefaultRenderer(String.class, new TableCellRenderer());
         table.getTableHeader().setReorderingAllowed(false);
-        table.setTransferHandler(new DisableableModsTableTransferHandler(instanceOrServer));
         table.setDragEnabled(true);
 
         table.addMouseListener(new MouseAdapter() {
@@ -373,7 +357,7 @@ public class DisableableModsSection extends SectionPanel {
         tableScrollPane.setDropTarget(new DropTarget() {
             @Override
             public synchronized void drop(DropTargetDropEvent event) {
-                if (isLaunchingOrLaunched || !event.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                if (isBusy() || !event.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
                     event.rejectDrop();
                     return;
                 }
@@ -390,7 +374,9 @@ public class DisableableModsSection extends SectionPanel {
             }
         });
 
-        splitPane.setLeftComponent(tableScrollPane);
+        content.add(tableScrollPane, "table");
+        content.add(new JLabel(GetText.tr("Failed to load"), SwingConstants.CENTER), "error");
+        splitPane.setLeftComponent(content);
 
         downloadMoreSideBarButton.addActionListener(new ActionListener() {
             @Override
@@ -573,7 +559,7 @@ public class DisableableModsSection extends SectionPanel {
             if (Utils.copyFile(file, destination, true)) {
                 mod.scanInternalModMetadata(destination.toPath());
                 instanceOrServer.getMods().add(mod);
-                addDataForMod(destination.toPath(), mod);
+                tableModel.addRow(ModTableLoader.row(instanceOrServer, destination.toPath(), mod, mod));
                 added = true;
             }
         }
@@ -583,58 +569,163 @@ public class DisableableModsSection extends SectionPanel {
         return added;
     }
 
-    public void refreshTableModel() {
-        Map<Path, DisableableMod> visibleMods = new LinkedHashMap<>();
-        Set<Path> trackedPaths = new HashSet<>();
-        for (DisableableMod mod : instanceOrServer.getMods()) {
-            if (!mod.wasSelected || mod.skipped) {
-                continue;
-            }
-            File file = mod.getActualFile(instanceOrServer);
-            if (file != null && file.isFile()) {
-                trackedPaths.add(file.toPath());
-                if (modTypes.contains(mod.type)) {
-                    visibleMods.putIfAbsent(file.toPath(), mod);
-                }
-            }
+    private final class ModTableModel extends DefaultTableModel {
+        ModTableModel() {
+            super(new String[] { "", GetText.tr("Enabled?"), GetText.tr("Name"), GetText.tr("Version"),
+                GetText.tr("Last Change") }, 0);
         }
 
-        boolean added = false;
-        Path oldDisabledFolder = instanceOrServer.getRoot().resolve("disabledmods");
-        for (Path path : instanceOrServer.getModPathsFromFilesystem(filePaths)) {
-            if (trackedPaths.contains(path)) {
-                continue;
+        void replaceRows(List<Object[]> rows) {
+            dataVector.clear();
+            for (Object[] row : rows) {
+                dataVector.add(convertToVector(row));
             }
-            boolean legacyDisabled = path.getParent().equals(oldDisabledFolder);
-            Type type = modTypes.get(filePaths.indexOf(path.getParent()));
-            DisableableMod mod = DisableableMod.generateMod(path.toFile(), type, !legacyDisabled);
-            mod.scanInternalModMetadata(path);
-            instanceOrServer.getMods().add(mod);
-            visibleMods.put(path, mod);
-            added = true;
-        }
-        if (added) {
-            instanceOrServer.save();
+            fireTableDataChanged();
         }
 
-        ignoreTableEvents = true;
-        tableModel.setRowCount(0);
-        visibleMods.forEach(this::addDataForMod);
-        ignoreTableEvents = false;
-        updateUIState();
+        @Override
+        public Class<?> getColumnClass(int columnIndex) {
+            if (columnIndex == 0) {
+                return DisableableMod.class;
+            }
+
+            if (columnIndex == 1) {
+                return Boolean.class;
+            }
+
+            if (columnIndex == 4) {
+                return Date.class;
+            }
+
+            return String.class;
+        }
+
+        @Override
+        public boolean isCellEditable(int rowIndex, int columnIndex) {
+            return !isBusy() && columnIndex == 1;
+        }
     }
 
-    private void addDataForMod(Path left, DisableableMod right) {
-        BasicFileAttributes attrs = null;
-        try {
-            attrs = Files.readAttributes(left, BasicFileAttributes.class);
-        } catch (IOException ignored) {
+    void preload() {
+        if (!loaded && scan == null && prefetched == null) {
+            refreshTableModel();
         }
+    }
 
-        tableModel.addRow(new Object[] { right, !right.disabled,
-            right.getNameFromFile(instanceOrServer, left),
-            right.getVersionFromFile(instanceOrServer, left),
-            attrs == null ? Instant.now().toDate() : new Date(attrs.lastModifiedTime().toMillis()) });
+    @Override
+    void onSelected() {
+        requested = true;
+        if (prefetched != null) {
+            applyRows(prefetched);
+        } else if (scan != null) {
+            showLoading();
+        } else if (!loaded) {
+            refreshTableModel();
+        }
+    }
+
+    private void showLoading() {
+        if (loadingPanel == null) {
+            loadingPanel = new LoadingPanel(GetText.tr("Loading {0}...", editDialog.getSectionTitle(this)));
+            content.add(loadingPanel, "loading");
+        }
+        contentLayout.show(content, "loading");
+    }
+
+    private void applyRows(ModTableLoader loader) {
+        prefetched = null;
+        if (!isLaunchingOrLaunched) {
+            loader.applyMetadata();
+            if (!loader.discovered.isEmpty()) {
+                instanceOrServer.getMods().addAll(loader.discovered);
+                instanceOrServer.save();
+            }
+        }
+        tableModel.replaceRows(loader.rows);
+        loaded = true;
+        contentLayout.show(content, "table");
+    }
+
+    void whenLoaded(Runnable action) {
+        onSelected();
+        if (loaded) {
+            action.run();
+        } else {
+            afterLoad = action;
+        }
+    }
+
+    void invalidateRows(boolean pendingOnly) {
+        if (scan != null) {
+            SwingWorker<Void, Void> previous = scan;
+            scan = null;
+            previous.cancel(true);
+        } else if (pendingOnly && prefetched == null) {
+            return;
+        }
+        loaded = false;
+        requested = false;
+        prefetched = null;
+        afterLoad = null;
+    }
+
+    @Override
+    public void removeNotify() {
+        invalidateRows(true);
+        super.removeNotify();
+    }
+
+    private void refreshTableModel() {
+        if (scan != null) {
+            return;
+        }
+        ModTableLoader loader = new ModTableLoader(instanceOrServer, filePaths, modTypes);
+        scan = new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() {
+                loader.scan();
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                if (scan != this) {
+                    return;
+                }
+                scan = null;
+                Runnable continuation = afterLoad;
+                afterLoad = null;
+                try {
+                    get();
+                    if (!editDialog.isCurrent(instanceOrServer) || !isDisplayable()) {
+                        return;
+                    }
+                    if (requested) {
+                        applyRows(loader);
+                    } else {
+                        // A speculative scan must not save edits or sort hidden tables.
+                        prefetched = loader;
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException e) {
+                    LogManager.logStackTrace("Failed to load content", e);
+                    contentLayout.show(content, "error");
+                } finally {
+                    updateUIState();
+                }
+                if (loaded && continuation != null) {
+                    continuation.run();
+                }
+            }
+        };
+        if (requested) {
+            showLoading();
+        }
+        loaded = false;
+        table.clearSelection();
+        updateUIState();
+        scan.execute();
     }
 
     private void reloadRows(int[] rows) {
@@ -768,20 +859,13 @@ public class DisableableModsSection extends SectionPanel {
             }).setVisible(true);
     }
 
+    boolean hasMods() {
+        return tableModel.getRowCount() > 0;
+    }
+
     public void reinstallAllMods() {
-        List<Integer> rows = new ArrayList<>();
-        List<DisableableMod> mods = new ArrayList<>();
-        for (int i = 0; i < table.getRowCount(); i++) {
-            int row = table.convertRowIndexToModel(i);
-            rows.add(row);
-
-            mods.add((DisableableMod) tableModel.getValueAt(row, 0));
-        }
-
-        new CheckForUpdatesDialog(this.parent, this.instanceOrServer, mods, true,
-            (Map<DisableableMod, DisableableMod> updatedMods) -> {
-                saveAndReloadAfterUpdatingMods(rows.stream().mapToInt(Integer::intValue).toArray(), updatedMods);
-            }).setVisible(true);
+        // Filters and sorting affect view indices only. Reinstall the entire model.
+        reinstallMods(IntStream.range(0, tableModel.getRowCount()).toArray());
     }
 
     private void reinstallMods(int[] rows) {
@@ -997,28 +1081,38 @@ public class DisableableModsSection extends SectionPanel {
         tableContextMenu.add(openWikiMenuItem);
     }
 
+    private boolean isBusy() {
+        return isLaunchingOrLaunched || scan != null;
+    }
+
     private void updateContextMenuUIState() {
-        checkForUpdateMenuItem.setEnabled(!isLaunchingOrLaunched);
-        reinstallMenuItem.setEnabled(!isLaunchingOrLaunched);
-        enableMenuItem.setEnabled(!isLaunchingOrLaunched);
-        disableMenuItem.setEnabled(!isLaunchingOrLaunched);
-        deleteMenuItem.setEnabled(!isLaunchingOrLaunched);
+        checkForUpdateMenuItem.setEnabled(!isBusy());
+        reinstallMenuItem.setEnabled(!isBusy());
+        enableMenuItem.setEnabled(!isBusy());
+        disableMenuItem.setEnabled(!isBusy());
+        deleteMenuItem.setEnabled(!isBusy());
     }
 
     @Override
     public void updateUIState() {
+        table.setEnabled(scan == null);
+        if (isBusy()) {
+            table.setTransferHandler(null);
+        } else if (!(table.getTransferHandler() instanceof DisableableModsTableTransferHandler)) {
+            table.setTransferHandler(new DisableableModsTableTransferHandler(instanceOrServer));
+        }
         updateContextMenuUIState();
 
         boolean hasSomethingSelected = table.getSelectedRowCount() != 0;
 
-        checkForUpdatesSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
-        reinstallSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
-        refreshMetadataSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
-        enableSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
-        disableSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
-        deleteSideBarButton.setEnabled(!this.isLaunchingOrLaunched && hasSomethingSelected);
+        checkForUpdatesSideBarButton.setEnabled(!isBusy() && hasSomethingSelected);
+        reinstallSideBarButton.setEnabled(!isBusy() && hasSomethingSelected);
+        refreshMetadataSideBarButton.setEnabled(!isBusy() && hasSomethingSelected);
+        enableSideBarButton.setEnabled(!isBusy() && hasSomethingSelected);
+        disableSideBarButton.setEnabled(!isBusy() && hasSomethingSelected);
+        deleteSideBarButton.setEnabled(!isBusy() && hasSomethingSelected);
 
-        if (this.isLaunchingOrLaunched) {
+        if (isLaunchingOrLaunched) {
             checkForUpdatesSideBarButton
                 .setToolTipText(GetText.tr("This cannot be done while Minecraft is running"));
             reinstallSideBarButton
@@ -1061,8 +1155,8 @@ public class DisableableModsSection extends SectionPanel {
             downloadMoreSideBarButton
                 .setToolTipText(GetText.tr("In order to download mods, you must have a modloader installed"));
         } else {
-            downloadMoreSideBarButton.setEnabled(!this.isLaunchingOrLaunched);
-            downloadMoreSideBarButton.setToolTipText(!this.isLaunchingOrLaunched ? null
+            downloadMoreSideBarButton.setEnabled(!isBusy());
+            downloadMoreSideBarButton.setToolTipText(!isLaunchingOrLaunched ? null
                 : GetText.tr("Select one or more items in the table to the left"));
         }
 
@@ -1070,7 +1164,7 @@ public class DisableableModsSection extends SectionPanel {
             (modTypes.get(0) != Type.datapack || instanceOrServer instanceof Instance)
                 && (ConfigManager.getConfigItem("platforms.curseforge.modsEnabled", true)
                     || ConfigManager.getConfigItem("platforms.modrinth.modsEnabled", true)));
-        addFileSideBarButton.setEnabled(!this.isLaunchingOrLaunched);
-        refreshSideBarButton.setEnabled(!this.isLaunchingOrLaunched);
+        addFileSideBarButton.setEnabled(!isBusy());
+        refreshSideBarButton.setEnabled(!isBusy());
     }
 }

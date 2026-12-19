@@ -31,18 +31,20 @@ import com.atlauncher.data.ModManagement;
 import com.atlauncher.gui.tabs.InstanceSettingsTabbedPane;
 
 public class SettingsSection extends SectionPanel {
-    private final InstanceSettingsTabbedPane tabbedPane =
-        new InstanceSettingsTabbedPane((Instance) this.instanceOrServer);
+    private InstanceSettingsTabbedPane tabbedPane;
     private final JButton saveButton = new JButton(GetText.tr("Save"));
     private final JButton resetButton = new JButton(GetText.tr("Reset"));
 
     public SettingsSection(EditDialog parent, ModManagement serverOrInstance) {
         super(parent, serverOrInstance);
-
-        setupComponents();
     }
 
-    private void setupComponents() {
+    @Override
+    void onSelected() {
+        if (tabbedPane != null) {
+            return;
+        }
+        tabbedPane = new InstanceSettingsTabbedPane((Instance) instanceOrServer);
         add(tabbedPane, BorderLayout.CENTER);
 
         JPanel bottomPanel = new JPanel();

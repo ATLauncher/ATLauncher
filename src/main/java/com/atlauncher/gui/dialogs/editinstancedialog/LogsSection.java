@@ -52,6 +52,7 @@ import javax.swing.text.Highlighter;
 
 import org.mini2Dx.gettext.GetText;
 
+import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.network.Analytics;
@@ -74,14 +75,20 @@ public class LogsSection extends SectionPanel {
     private final SideBarButton copyToClipboardSideBarButton = new SideBarButton(GetText.tr("Copy To Clipboard"));
     private final SideBarButton showInFileExplorerSideBarButton = new SideBarButton(
         GetText.tr("Show In File Explorer"));
+    private final SideBarButton deleteAllButton = new SideBarButton(GetText.tr("Delete All"));
     private final SideBarButton deleteSideBarButton = new SideBarButton(GetText.tr("Delete"));
 
     public LogsSection(EditDialog parent, ModManagement instanceOrServer) {
         super(parent, instanceOrServer);
 
         setupComponents();
+    }
 
-        loadLogFiles();
+    @Override
+    void onSelected() {
+        if (logsComboBox.getItemCount() == 0) {
+            loadLogFiles();
+        }
     }
 
     private void executeSearch() {
@@ -124,7 +131,7 @@ public class LogsSection extends SectionPanel {
                 uploadSideBarButton.setEnabled(selectedPath != null);
                 copyToClipboardSideBarButton.setEnabled(selectedPath != null);
                 showInFileExplorerSideBarButton.setEnabled(selectedPath != null);
-                deleteSideBarButton.setEnabled(selectedPath != null);
+                deleteSideBarButton.setEnabled(selectedPath != null && !isLaunchingOrLaunched);
 
                 if (selectedPath != null) {
                     try {
@@ -241,7 +248,6 @@ public class LogsSection extends SectionPanel {
             }
         });
 
-        SideBarButton deleteAllButton = new SideBarButton(GetText.tr("Delete All"));
         deleteAllButton.addActionListener(e -> {
             instanceOrServer.getLogPathsFromFilesystem(Arrays.asList(instanceOrServer.getRoot().resolve("logs")))
                 .forEach(path -> {
@@ -263,6 +269,11 @@ public class LogsSection extends SectionPanel {
         sideBar.addSeparator();
         sideBar.add(deleteSideBarButton);
         sideBar.addSeparator();
+        if (instanceOrServer instanceof Instance) {
+            SideBarButton support = new SideBarButton(GetText.tr("Create Support Pack"));
+            support.addActionListener(e -> InstanceActions.createSupportPack((Instance) instanceOrServer, parent));
+            sideBar.add(support);
+        }
         sideBar.add(Box.createVerticalGlue());
         sideBar.addSeparator();
         sideBar.add(deleteAllButton);
@@ -287,5 +298,7 @@ public class LogsSection extends SectionPanel {
 
     @Override
     public void updateUIState() {
+        deleteAllButton.setEnabled(!isLaunchingOrLaunched);
+        deleteSideBarButton.setEnabled(!isLaunchingOrLaunched && logsComboBox.getSelectedIndex() > 0);
     }
 }

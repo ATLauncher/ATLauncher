@@ -221,8 +221,8 @@ public class InstanceManager {
      *
      * @param instance Instance to remove
      */
-    public static void removeInstance(Instance instance) {
-        List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
+    public static synchronized void removeInstance(Instance instance) {
+        List<Instance> instances = new ArrayList<>(getInstances());
 
         if (instances.remove(instance)) {
             FileUtils.delete(instance.getRoot(), true);
@@ -237,7 +237,7 @@ public class InstanceManager {
      * @return True if there is an instance with the same name already
      */
     public static boolean isInstance(String name) {
-        List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
+        List<Instance> instances = getInstances();
 
         String safeName = name.replaceAll("[^A-Za-z0-9]", "");
         return unavailable.stream().anyMatch(path -> path.getFileName().toString().equalsIgnoreCase(safeName))
@@ -251,7 +251,7 @@ public class InstanceManager {
      * @return True if the instance is found from the name
      */
     public static boolean isInstanceByName(String name) {
-        List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
+        List<Instance> instances = getInstances();
 
         return instances.stream().anyMatch(i -> i.launcher.name.equalsIgnoreCase(name));
     }
@@ -263,7 +263,7 @@ public class InstanceManager {
      * @return True if the instance is found from the name
      */
     public static boolean isInstanceBySafeName(String name) {
-        List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
+        List<Instance> instances = getInstances();
 
         return instances.stream().anyMatch(i -> i.getSafeName().equalsIgnoreCase(name));
     }
@@ -275,7 +275,7 @@ public class InstanceManager {
      * @return Instance if the instance is found from the name
      */
     public static Instance getInstanceByName(String name) {
-        List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
+        List<Instance> instances = getInstances();
 
         return instances.stream().filter(i -> i.launcher.name.equalsIgnoreCase(name)).findFirst()
             .orElse(null);
@@ -288,7 +288,7 @@ public class InstanceManager {
      * @return Instance if the instance is found from the name
      */
     public static Instance getInstanceBySafeName(String name) {
-        List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
+        List<Instance> instances = getInstances();
 
         return instances.stream().filter(i -> i.getSafeName().equalsIgnoreCase(name)).findFirst()
             .orElse(null);
@@ -321,16 +321,14 @@ public class InstanceManager {
                 return false;
             }
 
-            List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
-            instances.add(clonedInstance);
-            INSTANCES.onNext(instances);
+            addInstance(clonedInstance);
             return true;
         }
         return false;
     }
 
-    public static void addInstance(Instance instance) {
-        List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
+    public static synchronized void addInstance(Instance instance) {
+        List<Instance> instances = new ArrayList<>(getInstances());
         instances.add(instance);
         INSTANCES.onNext(instances);
     }
@@ -340,8 +338,8 @@ public class InstanceManager {
      *
      * @param instance Instance to update
      */
-    public static void updateInstance(Instance instance) {
-        List<Instance> instances = Optional.ofNullable(INSTANCES.getValue()).orElse(new ArrayList<>());
+    public static synchronized void updateInstance(Instance instance) {
+        List<Instance> instances = new ArrayList<>(getInstances());
         instances.removeIf(it -> it.getUUID().equals(instance.getUUID()));
         instances.add(instance);
         INSTANCES.onNext(instances);
