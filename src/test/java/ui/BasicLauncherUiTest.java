@@ -21,9 +21,12 @@ import java.awt.Dialog;
 import java.nio.file.Files;
 import java.util.concurrent.TimeUnit;
 
+import javax.swing.SwingUtilities;
+
 import org.assertj.swing.core.GenericTypeMatcher;
 import org.assertj.swing.core.matcher.JButtonMatcher;
 import org.assertj.swing.data.Index;
+import org.assertj.swing.edt.GuiActionRunner;
 import org.assertj.swing.finder.WindowFinder;
 import org.assertj.swing.fixture.DialogFixture;
 import org.assertj.swing.fixture.JButtonFixture;
@@ -41,6 +44,20 @@ import com.atlauncher.gui.card.InstanceCard;
 import ui.mocks.MockHelper;
 
 public class BasicLauncherUiTest extends AbstractUiTest {
+    private void selectTab(JTabbedPaneFixture tabs, String title) {
+        // The console can cover the launcher during startup, intercepting native mouse clicks.
+        int selected = GuiActionRunner.execute(() -> {
+            int index = tabs.target().indexOfTab(title);
+            if (index < 0) {
+                throw new AssertionError("Missing tab " + title);
+            }
+            tabs.target().setSelectedIndex(index);
+            return index;
+        });
+        robot().waitForIdle();
+        tabs.requireSelectedTab(Index.atIndex(selected));
+    }
+
     @Test
     @Tag("ui")
     public void testTheLauncherOpens() {
@@ -51,8 +68,7 @@ public class BasicLauncherUiTest extends AbstractUiTest {
         mainTabsFixture.requireTitle("News", Index.atIndex(0));
         mainTabsFixture.requireSelectedTab(Index.atIndex(0));
 
-        mainTabsFixture.selectTab("Accounts");
-        Pause.pause(1, TimeUnit.SECONDS);
+        selectTab(mainTabsFixture, "Accounts");
 
         JComboBoxFixture accountsTabAccountsComboBox = this.frame.comboBox("accountsTabAccountsComboBox");
         accountsTabAccountsComboBox.requireVisible();
@@ -62,8 +78,7 @@ public class BasicLauncherUiTest extends AbstractUiTest {
         // account selector now showing
         JComboBoxFixture accountSelector = this.frame.comboBox("accountSelector");
         accountSelector.requireVisible();
-        mainTabsFixture.selectTab("Create Pack");
-        Pause.pause(1, TimeUnit.SECONDS);
+        selectTab(mainTabsFixture, "Create Pack");
 
         MockHelper.mockJson(mockServer, "GET", "download.nodecdn.net",
                 "/containers/atl/meta/minecraft/v1/packages/99586066f9142b08f3f2e705ec306cae2ab860f5/1.16.4.json",
@@ -85,8 +100,8 @@ public class BasicLauncherUiTest extends AbstractUiTest {
         createPackPanel.requireVisible();
 
         JButtonFixture createInstanceButton = createPackPanel.button(JButtonMatcher.withText("Create Instance"));
-        createInstanceButton.requireVisible();
-        createInstanceButton.click();
+        createInstanceButton.requireVisible().requireEnabled();
+        SwingUtilities.invokeLater(createInstanceButton.target()::doClick);
 
         Pause.pause(new Condition("Waits for install to finish") {
             @Override
@@ -102,10 +117,11 @@ public class BasicLauncherUiTest extends AbstractUiTest {
             }
         }).using(robot());
         installSuccessDialog.requireVisible();
-        installSuccessDialog.button(JButtonMatcher.withText("Ok")).click();
+        JButtonFixture ok = installSuccessDialog.button(JButtonMatcher.withText("Ok"));
+        ok.requireVisible().requireEnabled();
+        GuiActionRunner.execute(() -> ok.target().doClick());
 
-        mainTabsFixture.selectTab("Instances");
-        Pause.pause(1, TimeUnit.SECONDS);
+        selectTab(mainTabsFixture, "Instances");
 
         JPanelFixture instancesPanel = this.frame.panel("instancesPanel");
         instancesPanel.requireVisible();

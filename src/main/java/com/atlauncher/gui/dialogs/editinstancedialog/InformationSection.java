@@ -551,10 +551,6 @@ public class InformationSection extends SectionPanel {
     public String getTimeAgo(Instant instant) {
         Period period = new Period(new DateTime(instant.toEpochMilli()), DateTime.now());
 
-        if (instant.compareTo(Instant.now()) == 0) {
-            return GetText.tr("Now");
-        }
-
         int years = period.getYears();
         int months = period.getMonths();
         int weeks = period.getWeeks();
@@ -611,6 +607,11 @@ public class InformationSection extends SectionPanel {
             } else if (seconds == 1) {
                 sb.append(GetText.tr("{0} second", seconds) + " ");
             }
+        }
+
+        // A launch can refresh the editor before a full second has elapsed.
+        if (sb.length() == 0) {
+            return showAgo ? GetText.tr("Now") : GetText.tr("None");
         }
 
         if (sb.charAt(sb.length() - 2) == ',') {

@@ -191,6 +191,8 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 tasks.register('uiTest', Test) {
+    // FileSystem caches the working directory when first loaded. Launcher tests set their own at startup.
+    forkEvery = 1
     useJUnitPlatform {
         includeTags 'ui'
     }

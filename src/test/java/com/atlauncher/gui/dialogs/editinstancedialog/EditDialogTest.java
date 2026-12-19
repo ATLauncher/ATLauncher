@@ -31,6 +31,7 @@ import java.awt.Container;
 import java.awt.GraphicsEnvironment;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -153,6 +154,9 @@ class EditDialogTest {
                 InstanceManager.addInstance(original);
                 EditDialog.open(original, null);
                 opened[0] = EditDialog.find(original);
+                InformationSection information = find(opened[0], InformationSection.class);
+                assertEquals("Now", information.getTimeAgo(Instant.now().minusMillis(100)));
+                assertEquals("Now", information.getTimeAgo(Instant.now().plusSeconds(5)));
                 assertTrue(button(opened[0], "Install NeoForge").isEnabled());
                 verifyFilteredReinstall(opened[0]);
                 InstanceActions.run(original, () -> {
@@ -171,6 +175,7 @@ class EditDialogTest {
                 find(notes, JTextArea.class).setText("Unsaved draft");
                 replacement.launcher.name = "Renamed";
                 InstanceManager.updateInstance(replacement);
+                replacement.launcher.lastPlayed = Instant.now();
                 MinecraftLaunchManager.minecraftLaunched(original, null, mock(Process.class));
             });
             SwingUtilities.invokeAndWait(() -> {
