@@ -52,16 +52,28 @@ public class MCLauncher {
     public static final List<String> IGNORED_ARGUMENTS = Arrays.asList("--clientId", "${clientid}", "--xuid",
         "${auth_xuid}");
 
-    public static Process launch(MicrosoftAccount account, Instance instance, Path nativesTempDir,
+    public static final class LaunchResult {
+        public final Process process;
+        public final String javaVersion;
+
+        private LaunchResult(Process process, String javaVersion) {
+            this.process = process;
+            this.javaVersion = javaVersion;
+        }
+    }
+
+    public static LaunchResult launch(MicrosoftAccount account, Instance instance, Path nativesTempDir,
         Path lwjglNativesTempDir,
         String wrapperCommand, String username) throws Exception {
         return launch(account, instance, null, nativesTempDir.toFile(), lwjglNativesTempDir, wrapperCommand, username);
     }
 
-    private static Process launch(MicrosoftAccount account, Instance instance, String props, File nativesDir,
+    private static LaunchResult launch(MicrosoftAccount account, Instance instance, String props, File nativesDir,
         Path lwjglNativesTempDir, String wrapperCommand, String username) throws Exception {
+        String javaPath = instance.getJavaPath();
+        String javaVersion = Java.getVersionForJavaPath(new File(javaPath));
         List<String> arguments = getArguments(account, instance, props, nativesDir.getAbsolutePath(),
-            lwjglNativesTempDir, username);
+            lwjglNativesTempDir, username, javaPath, javaVersion);
         if (wrapperCommand != null && !wrapperCommand.isEmpty()) {
             arguments = wrapArguments(wrapperCommand, arguments);
         }
@@ -82,7 +94,7 @@ public class MCLauncher {
             processBuilder.environment().putAll(env);
         }
 
-        return processBuilder.start();
+        return new LaunchResult(processBuilder.start(), javaVersion);
     }
 
     private static void logInstanceInformation(Instance instance) {
@@ -163,7 +175,7 @@ public class MCLauncher {
     }
 
     private static List<String> getArguments(MicrosoftAccount account, Instance instance, String props,
-        String nativesDir, Path lwjglNativesTempDir, String username) {
+        String nativesDir, Path lwjglNativesTempDir, String username, String javaPath, String javaVersion) {
         StringBuilder cpb = new StringBuilder();
         boolean hasCustomJarMods = false;
 
@@ -173,8 +185,6 @@ public class MCLauncher {
         int maximumMemory = Optional.ofNullable(instance.launcher.maximumMemory).orElse(App.settings.maximumMemory);
         int permGen = Optional.ofNullable(instance.launcher.permGen).orElse(App.settings.metaspace);
         String javaArguments = Optional.ofNullable(instance.launcher.javaArguments).orElse(App.settings.javaParameters);
-        String javaPath = instance.getJavaPath();
-        String javaVersion = Java.getVersionForJavaPath(new File(javaPath));
         int javaMajorVersion = Java.parseJavaVersionNumber(javaVersion);
         boolean useMetaspace = javaVersion.equals("Unknown") || javaMajorVersion >= 8;
 

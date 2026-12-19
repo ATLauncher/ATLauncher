@@ -28,7 +28,6 @@ import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
@@ -172,6 +171,7 @@ import com.atlauncher.utils.SecurityUtils;
 import com.atlauncher.utils.ThumbnailCache;
 import com.atlauncher.utils.Utils;
 import com.atlauncher.utils.ZipNameMapper;
+import com.atlauncher.writer.MinecraftLog;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonIOException;
 import com.google.gson.JsonObject;
@@ -1046,9 +1046,10 @@ public class Instance extends MinecraftVersion implements ModManagement {
                     }
                 }
 
-                Process process = MCLauncher.launch(account, this, nativesTempDir,
+                MCLauncher.LaunchResult launch = MCLauncher.launch(account, this, nativesTempDir,
                     LWJGLManager.shouldUseLegacyLWJGL(this) ? lwjglNativesTempDir : null,
                     wrapperCommand, username);
+                Process process = launch.process;
 
                 if (process == null) {
                     Analytics.trackEvent(AnalyticsEvent.forInstanceLaunchFailed(this, offline, "no_process"));
@@ -1074,92 +1075,53 @@ public class Instance extends MinecraftVersion implements ModManagement {
                 }
 
                 App.launcher.showKillMinecraft(process);
-                InputStream is = process.getInputStream();
-                InputStreamReader isr = new InputStreamReader(is, StandardCharsets.UTF_8);
-                StringBuilder sb = new StringBuilder();
-                BufferedReader br = new BufferedReader(isr);
-                String line;
                 int detectedError = 0;
                 boolean crashedWithoutKnownResolution = false;
-
-                String replaceUUID = account.uuid.replace("-", "");
-
-                while ((line = br.readLine()) != null) {
-                    if (line.contains("java.lang.OutOfMemoryError")
-                        || line.contains("There is insufficient memory for the Java Runtime Environment")) {
-                        detectedError = MinecraftError.OUT_OF_MEMORY;
-                    }
-
-                    if (line.contains("java.util.ConcurrentModificationException")
-                        && Utils.matchVersion(this.id, "1.6", true, true)) {
-                        detectedError = MinecraftError.CONCURRENT_MODIFICATION_ERROR_1_6;
-                    }
-
-                    if (line.contains(
-                        "has been compiled by a more recent version of the Java Runtime (class file version 60.0)")) {
-                        detectedError = MinecraftError.NEED_TO_USE_JAVA_16_OR_NEWER;
-                    }
-
-                    if (line.contains(
-                        "has been compiled by a more recent version of the Java Runtime (class file version 61.0)")) {
-                        detectedError = MinecraftError.NEED_TO_USE_JAVA_17_OR_NEWER;
-                    }
-
-                    if (line.contains(
-                        "class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class")) {
-                        detectedError = MinecraftError.USING_NEWER_JAVA_THAN_8;
-                    }
-
-                    if (line.contains("Crash report saved to") || line.contains("Minecraft Crash Report")) {
-                        crashedWithoutKnownResolution = true;
-                    }
-
-                    if (!LogManager.showDebug) {
-                        line = line.replaceAll(account.minecraftUsername, "**MINECRAFTUSERNAME**");
-                        line = line.replaceAll(account.username, "**MINECRAFTUSERNAME**");
-                        line = line.replaceAll(account.uuid, "**UUID**");
-                        line = line.replaceAll(replaceUUID, "**UUID**");
-                        line = line.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "**IPADDRESS**");
-                    }
-
-                    if (account.getAccessToken() != null) {
-                        line = line.replaceAll(account.getAccessToken(), "**ACCESSTOKEN**");
-                    }
-
-                    if (line.contains("log4j:")) {
-                        try {
-                            // start of a new event so clear string builder
-                            if (line.contains("<log4j:Event>")) {
-                                sb.setLength(0);
-                            }
-
-                            sb.append(line);
-
-                            // end of the xml object so parse it
-                            if (line.contains("</log4j:Event>")) {
-                                LogManager.minecraftLog4j(sb.toString());
-                                sb.setLength(0);
-                            }
-
-                            continue;
-                        } catch (Exception e) {
-                            // ignored
+                int exitValue;
+                try (MinecraftLog log = new MinecraftLog(this, account, username, launch.javaVersion);
+                    BufferedReader br = new BufferedReader(new InputStreamReader(process.getInputStream(),
+                        StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        if (line.contains("java.lang.OutOfMemoryError")
+                            || line.contains("There is insufficient memory for the Java Runtime Environment")) {
+                            detectedError = MinecraftError.OUT_OF_MEMORY;
                         }
-                    }
 
-                    LogManager.minecraft(line);
+                        if (line.contains("java.util.ConcurrentModificationException")
+                            && Utils.matchVersion(this.id, "1.6", true, true)) {
+                            detectedError = MinecraftError.CONCURRENT_MODIFICATION_ERROR_1_6;
+                        }
+
+                        if (line.contains(
+                            "has been compiled by a more recent version of the Java Runtime (class file version 60.0)")) {
+                            detectedError = MinecraftError.NEED_TO_USE_JAVA_16_OR_NEWER;
+                        }
+
+                        if (line.contains(
+                            "has been compiled by a more recent version of the Java Runtime (class file version 61.0)")) {
+                            detectedError = MinecraftError.NEED_TO_USE_JAVA_17_OR_NEWER;
+                        }
+
+                        if (line.contains(
+                            "class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class")) {
+                            detectedError = MinecraftError.USING_NEWER_JAVA_THAN_8;
+                        }
+
+                        if (line.contains("Crash report saved to") || line.contains("Minecraft Crash Report")) {
+                            crashedWithoutKnownResolution = true;
+                        }
+
+                        log.accept(line);
+                    }
+                    exitValue = process.waitFor();
+                    log.finish(exitValue);
                 }
                 App.launcher.hideKillMinecraft();
                 if (App.launcher.getParent() != null && App.settings.keepLauncherOpen) {
                     App.launcher.getParent().setVisible(true);
                 }
                 long end = System.currentTimeMillis();
-                int exitValue = 0; // Assume we exited fine
-                try {
-                    exitValue = process.exitValue(); // Try to get the real exit value
-                } catch (IllegalThreadStateException e) {
-                    process.destroy(); // Kill the process
-                }
                 if (!App.settings.keepLauncherOpen) {
                     App.console.setVisible(false); // Hide the console to pretend we've closed
                 }
