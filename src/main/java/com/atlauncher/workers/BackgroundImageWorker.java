@@ -48,11 +48,18 @@ public class BackgroundImageWorker extends SwingWorker<ImageIcon, Object> {
 
     @Override
     protected ImageIcon doInBackground() throws Exception {
-        Path path = FileSystem.REMOTE_IMAGE_CACHE.resolve(this.url.replaceAll("[^A-Za-z0-9]", ""));
+        if (url == null) {
+            return null;
+        }
 
-        Download download = Download.build().setUrl(this.url).ignoreFailures().downloadTo(path);
+        String filename = url.replaceAll("[^A-Za-z0-9]", "");
+        if (filename.isEmpty()) {
+            return null;
+        }
 
+        Path path = FileSystem.REMOTE_IMAGE_CACHE.resolve(filename);
         if (!Files.exists(path)) {
+            Download download = Download.build().setUrl(url).ignoreFailures().downloadTo(path);
             try {
                 download.downloadFile();
             } catch (DownloadException ignored) {
@@ -60,7 +67,7 @@ public class BackgroundImageWorker extends SwingWorker<ImageIcon, Object> {
             }
         }
 
-        if (Files.exists(path)) {
+        if (Files.isRegularFile(path)) {
             try (BufferedInputStream inputStream = new BufferedInputStream(Files.newInputStream(path))) {
                 BufferedImage sourceImage = ImageIO.read(inputStream);
                 if (sourceImage != null) {

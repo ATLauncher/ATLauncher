@@ -9,5 +9,6 @@ This changelog only contains the changes that are unreleased. For changes for in
 
 ### Fixes
 - When an instance becomes corrupt, attempt to recover it on launch [#878]
+- Issue where no thumbnail url is coming through for a pack causing an error to be thrown
 
 ### Misc

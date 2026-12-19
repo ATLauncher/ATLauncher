@@ -64,7 +64,7 @@ public class CurseForgePackCard extends JPanel implements RelocalizationListener
         String imageUrl = null;
         Optional<CurseForgeAttachment> attachment = project.getLogo();
         if (attachment.isPresent()) {
-            imageUrl = attachment.get().thumbnailUrl;
+            imageUrl = attachment.get().getThumbnailUrl();
         }
 
         JSplitPane splitter = new JSplitPane();

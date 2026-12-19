@@ -108,7 +108,7 @@ public final class CurseForgeFileDependencyCard extends JPanel {
 
         Optional<CurseForgeAttachment> attachment = mod.getLogo();
         attachment.ifPresent(
-                curseForgeAttachment -> new BackgroundImageWorker(icon, curseForgeAttachment.thumbnailUrl, 60, 60)
+                curseForgeAttachment -> new BackgroundImageWorker(icon, curseForgeAttachment.getThumbnailUrl(), 60, 60)
                         .execute());
     }
 }
