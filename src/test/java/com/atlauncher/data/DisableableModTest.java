@@ -39,6 +39,25 @@ class DisableableModTest {
     Path root;
 
     @Test
+    void failedOrConflictingInstallsLeaveBothFilesAlone() throws Exception {
+        Server server = new Server();
+        server.ROOT = root;
+        Path mods = Files.createDirectory(root.resolve("mods"));
+        Path original = Files.write(mods.resolve("installed.jar"), new byte[] { 1 });
+        Path other = Files.write(mods.resolve("other.jar"), new byte[] { 2 });
+        DisableableMod mod = DisableableMod.generateMod(original.toFile(), Type.mods, true);
+        Path cached = root.resolve("download");
+        assertFalse(DisableableMod.installDownloaded(server, Collections.singletonList(mod), cached, original));
+        Files.write(cached, new byte[] { 3 });
+        assertFalse(DisableableMod.installDownloaded(server, Collections.singletonList(mod), cached, other));
+        assertFalse(DisableableMod.installDownloaded(server, Collections.emptyList(), cached, other));
+        assertEquals(1, Files.readAllBytes(original)[0]);
+        assertEquals(2, Files.readAllBytes(other)[0]);
+        assertTrue(DisableableMod.installDownloaded(server, Collections.singletonList(mod), cached, original));
+        assertEquals(3, Files.readAllBytes(original)[0]);
+    }
+
+    @Test
     void usesFullLogoWhenCurseForgeThumbnailIsMissing() {
         DisableableMod mod = new DisableableMod();
         mod.curseForgeProject = new CurseForgeProject();

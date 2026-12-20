@@ -65,6 +65,20 @@ class EditInstanceViewModelTest {
     }
 
     @Test
+    void loaderChangesRefreshBrowsingWithoutPromptingForMinecraftReinstall() {
+        Instance original = create(id, "1.21", true);
+        EditInstanceViewModel model = new EditInstanceViewModel(original, instances);
+        original.launcher.loaderVersion = new com.atlauncher.data.minecraft.loaders.LoaderVersion("1", false, "Fabric");
+        assertTrue(model.needsRebuild(original));
+        assertFalse(model.bind(original));
+        original.launcher.loaderVersion.version = "2";
+        assertTrue(model.needsRebuild(original));
+        assertFalse(model.bind(original));
+        original.launcher.loaderVersion = null;
+        assertTrue(model.needsRebuild(original));
+    }
+
+    @Test
     void rebuildsOnRenameAndPromptsOnceOnlyForAVanillaVersionChange() {
         Instance original = create(id, "1.20", true);
         EditInstanceViewModel model = new EditInstanceViewModel(original, instances);

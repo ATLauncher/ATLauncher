@@ -33,6 +33,7 @@ import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.interfaces.NetworkProgressable;
 import com.atlauncher.network.Download;
+import com.atlauncher.utils.FileUtils;
 
 import okhttp3.OkHttpClient;
 
@@ -114,9 +115,9 @@ public interface ModManagement {
         }
 
         String filename = mod.disabled ? version.fileName + ".disabled" : version.fileName;
-        Path cachedFile = FileSystem.DOWNLOADS.resolve(version.fileName);
+        Path cachedFile = FileUtils.resolveInside(FileSystem.DOWNLOADS, version.fileName);
         Path oldFile = installedFile.toPath();
-        Path newFile = enabledFile.toPath().resolveSibling(filename);
+        Path newFile = FileUtils.resolveInside(enabledFile.toPath().getParent(), filename);
         String hash = version.hashes.stream().filter(CurseForgeFileHash::isSha1).map(h -> h.value).findFirst()
             .orElseGet(() -> version.hashes.stream().filter(CurseForgeFileHash::isMd5)
                 .map(h -> h.value).findFirst().orElse(null));

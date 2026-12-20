@@ -263,6 +263,23 @@ public class ModrinthApi {
         return searchModrinth(gameVersions, query, page, sort, categories, ModrinthProjectType.PLUGIN);
     }
 
+    // Project records carry a team ID, while search hits include the public byline used in Browse.
+    public static @Nullable String getProjectAuthor(String projectId) {
+        if (projectId == null || !projectId.matches("[a-zA-Z0-9]+")) {
+            return null;
+        }
+        String facets = Gsons.DEFAULT_SLIM.toJson(Collections.singletonList(
+            Collections.singletonList("project_id:" + projectId)));
+        ModrinthSearchResult result = NetworkClient.getCached(
+            Constants.MODRINTH_API_URL + "/search?limit=1&facets=" + facets,
+            getHeaders(), ModrinthSearchResult.class, new CacheControl.Builder().maxStale(1, TimeUnit.HOURS).build());
+        if (result == null || result.hits == null || result.hits.isEmpty()
+            || !projectId.equals(result.hits.get(0).projectId)) {
+            return null;
+        }
+        return result.hits.get(0).author;
+    }
+
     public static @Nullable ModrinthProject getProject(String projectId) {
         return NetworkClient.getCached(
             String.format("%s/project/%s", Constants.MODRINTH_API_URL, projectId.replace("local-", "")),
@@ -357,10 +374,13 @@ public class ModrinthApi {
     }
 
     public static List<ModrinthCategory> getCategoriesForPlugins() {
-        List<ModrinthCategory> categories = getCategories();
-
-        return categories.stream().filter(c -> c.projectType == ModrinthProjectType.PLUGIN)
-            .sorted(Comparator.comparing(c -> c.name)).collect(Collectors.toList());
+        // The v2 tag endpoint classifies plugin categories as mod categories.
+        return getCategories().stream()
+            .filter(c -> c.projectType == ModrinthProjectType.MOD || c.projectType == ModrinthProjectType.PLUGIN)
+            .collect(Collectors.toMap(c -> c.name, c -> c, (existing, replacement) -> existing))
+            .values().stream()
+            .sorted(Comparator.comparing(c -> c.name))
+            .collect(Collectors.toList());
     }
 
     public static List<ModrinthCategory> getCategoriesForShaders() {

@@ -53,7 +53,7 @@ public final class ContentSearch {
         } else if (sectionValue.equals("Worlds")) {
             return CurseForgeApi.searchWorlds(versionToSearchFor, query, page, sortValue, category);
         } else if (sectionValue.equals("Plugins")) {
-            return CurseForgeApi.searchPlugins(versionToSearchFor, query, page, sortValue, category);
+            return CurseForgeApi.searchBukkitPlugins(query, page, sortValue, category);
         } else {
             if (instanceOrServer.getLoaderVersion().isFabric()
                     || instanceOrServer.getLoaderVersion().isLegacyFabric()) {

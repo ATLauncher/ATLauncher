@@ -108,7 +108,6 @@ import com.formdev.flatlaf.icons.FlatSearchIcon;
 
 public class DisableableModsSection extends SectionPanel {
     private final JTextField searchField = new JTextField(16);
-    private final JPopupMenu tableContextMenu = new JPopupMenu();
     private final CardLayout contentLayout = new CardLayout();
     private final JPanel content = new JPanel(contentLayout);
     private LoadingPanel loadingPanel;
@@ -308,7 +307,7 @@ public class DisableableModsSection extends SectionPanel {
                             table.setRowSelectionInterval(row, row);
                         }
 
-                        tableContextMenu.show(e.getComponent(), e.getX(), e.getY());
+                        createTableContextMenu().show(e.getComponent(), e.getX(), e.getY());
                     }
                 }
             }
@@ -376,7 +375,10 @@ public class DisableableModsSection extends SectionPanel {
             }
         });
 
-        content.add(tableScrollPane, "table");
+        JPanel installedTable = new JPanel(new BorderLayout());
+        installedTable.add(tableScrollPane, BorderLayout.CENTER);
+        installedTable.add(new InstalledProjectPanel(table, instanceOrServer), BorderLayout.SOUTH);
+        content.add(installedTable, "table");
         content.add(new JLabel(GetText.tr("Failed to load"), SwingConstants.CENTER), "error");
         splitPane.setLeftComponent(content);
 
@@ -943,21 +945,7 @@ public class DisableableModsSection extends SectionPanel {
         instanceOrServer.save();
     }
 
-    private Optional<DisableableMod> getFirstSelectedMod() {
-        if (table.getSelectedRow() == -1) {
-            return Optional.empty();
-        }
-
-        int selectedRow = table.convertRowIndexToModel(table.getSelectedRow());
-        DisableableMod mod = (DisableableMod) tableModel.getValueAt(selectedRow, 0);
-
-        return Optional.of(mod);
-    }
-
     private void setupTableContextMenu() {
-        JMenuItem fileNameMenuItem = new JMenuItem();
-        fileNameMenuItem.setEnabled(false);
-
         checkForUpdateMenuItem.addActionListener(new ActionListener() {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -997,112 +985,17 @@ public class DisableableModsSection extends SectionPanel {
                 deleteRows(new int[] { selectedRow });
             }
         });
+    }
 
-        JPopupMenu.Separator lastSeparator = new JPopupMenu.Separator();
-
-        JMenuItem showInExplorerMenuItem = new JMenuItem(GetText.tr("Show In File Explorer"));
-        showInExplorerMenuItem.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                Optional<DisableableMod> mod = getFirstSelectedMod();
-
-                if (mod.isPresent()) {
-                    OS.openFileExplorer(mod.get().getActualFile(instanceOrServer).toPath(), true);
-                } else {
-                    OS.openFileExplorer(filePaths.get(0), false);
-                }
-            }
-        });
-
-        JMenuItem openDiscordMenuItem = new JMenuItem(GetText.tr("Open Discord"));
-        openDiscordMenuItem.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                Optional<DisableableMod> selectedMod = getFirstSelectedMod();
-                if (selectedMod.isPresent() && selectedMod.get().getDiscordInviteUrl() != null) {
-                    OS.openWebBrowser(selectedMod.get().getDiscordInviteUrl());
-                }
-            }
-        });
-
-        JMenuItem openSourceMenuItem = new JMenuItem(GetText.tr("Open Source"));
-        openSourceMenuItem.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                Optional<DisableableMod> selectedMod = getFirstSelectedMod();
-                if (selectedMod.isPresent() && selectedMod.get().getSourceUrl() != null) {
-                    OS.openWebBrowser(selectedMod.get().getSourceUrl());
-                }
-            }
-        });
-
-        JMenuItem openSupportMenuItem = new JMenuItem(GetText.tr("Open Support"));
-        openSupportMenuItem.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                Optional<DisableableMod> selectedMod = getFirstSelectedMod();
-                if (selectedMod.isPresent() && selectedMod.get().getSupportUrl() != null) {
-                    OS.openWebBrowser(selectedMod.get().getSupportUrl());
-                }
-            }
-        });
-
-        JMenuItem openWebsiteMenuItem = new JMenuItem(GetText.tr("Open Website"));
-        openWebsiteMenuItem.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                Optional<DisableableMod> selectedMod = getFirstSelectedMod();
-                if (selectedMod.isPresent() && selectedMod.get().getWebsiteUrl() != null) {
-                    OS.openWebBrowser(selectedMod.get().getWebsiteUrl());
-                }
-            }
-        });
-
-        JMenuItem openWikiMenuItem = new JMenuItem(GetText.tr("Open Wiki"));
-        openWikiMenuItem.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                Optional<DisableableMod> selectedMod = getFirstSelectedMod();
-                if (selectedMod.isPresent() && selectedMod.get().getWikiUrl() != null) {
-                    OS.openWebBrowser(selectedMod.get().getWikiUrl());
-                }
-            }
-        });
-
-        // change visibility based on row selection
-        table.getSelectionModel().addListSelectionListener(new ListSelectionListener() {
-            @Override
-            public void valueChanged(ListSelectionEvent e) {
-                if (!e.getValueIsAdjusting() && !ignoreTableEvents) {
-                    boolean hasExactlyOneModSelected = table.getSelectedRowCount() == 1;
-
-                    lastSeparator.setVisible(hasExactlyOneModSelected);
-                    showInExplorerMenuItem.setVisible(hasExactlyOneModSelected);
-
-                    Optional<DisableableMod> selectedMod = getFirstSelectedMod();
-
-                    if (table.getSelectedRow() != -1) {
-                        int selectedRow = table.convertRowIndexToModel(table.getSelectedRow());
-                        DisableableMod mod = (DisableableMod) tableModel.getValueAt(selectedRow, 0);
-                        fileNameMenuItem.setText(mod.getActualFile(instanceOrServer).getName());
-
-                        openDiscordMenuItem.setVisible(hasExactlyOneModSelected && selectedMod.isPresent()
-                            && selectedMod.get().getDiscordInviteUrl() != null);
-                        openSourceMenuItem.setVisible(hasExactlyOneModSelected && selectedMod.isPresent()
-                            && selectedMod.get().getSourceUrl() != null);
-                        openSupportMenuItem.setVisible(hasExactlyOneModSelected && selectedMod.isPresent()
-                            && selectedMod.get().getSupportUrl() != null);
-                        openWebsiteMenuItem.setVisible(hasExactlyOneModSelected && selectedMod.isPresent()
-                            && selectedMod.get().getWebsiteUrl() != null);
-                        openWikiMenuItem.setVisible(hasExactlyOneModSelected && selectedMod.isPresent()
-                            && selectedMod.get().getWikiUrl() != null);
-                    }
-                }
-            }
-        });
-
-        // add menu items to the context menu
-        tableContextMenu.add(fileNameMenuItem);
+    // Read the current row on open, including metadata refreshed without a selection change.
+    JPopupMenu createTableContextMenu() {
+        JPopupMenu tableContextMenu = new JPopupMenu();
+        int row = table.convertRowIndexToModel(table.getSelectedRow());
+        DisableableMod mod = (DisableableMod) tableModel.getValueAt(row, 0);
+        File file = mod.getActualFile(instanceOrServer);
+        JMenuItem fileName = new JMenuItem(file == null ? mod.file : file.getName());
+        fileName.setEnabled(false);
+        tableContextMenu.add(fileName);
         tableContextMenu.addSeparator();
         tableContextMenu.add(checkForUpdateMenuItem);
         tableContextMenu.add(reinstallMenuItem);
@@ -1111,13 +1004,28 @@ public class DisableableModsSection extends SectionPanel {
         tableContextMenu.add(disableMenuItem);
         tableContextMenu.addSeparator();
         tableContextMenu.add(deleteMenuItem);
-        tableContextMenu.add(lastSeparator);
-        tableContextMenu.add(showInExplorerMenuItem);
-        tableContextMenu.add(openDiscordMenuItem);
-        tableContextMenu.add(openSourceMenuItem);
-        tableContextMenu.add(openSupportMenuItem);
-        tableContextMenu.add(openWebsiteMenuItem);
-        tableContextMenu.add(openWikiMenuItem);
+        if (table.getSelectedRowCount() == 1) {
+            tableContextMenu.addSeparator();
+            JMenuItem explorer = new JMenuItem(GetText.tr("Show In File Explorer"));
+            explorer.setEnabled(file != null);
+            explorer.addActionListener(e -> OS.openFileExplorer(file.toPath(), true));
+            tableContextMenu.add(explorer);
+            addLink(tableContextMenu, GetText.tr("Open Discord"), mod.getDiscordInviteUrl());
+            addLink(tableContextMenu, GetText.tr("Open Source"), mod.getSourceUrl());
+            addLink(tableContextMenu, GetText.tr("Open Support"), mod.getSupportUrl());
+            addLink(tableContextMenu, GetText.tr("Open on CurseForge"), mod.getCurseForgeUrl());
+            addLink(tableContextMenu, GetText.tr("Open on Modrinth"), mod.getModrinthUrl());
+            addLink(tableContextMenu, GetText.tr("Open Wiki"), mod.getWikiUrl());
+        }
+        return tableContextMenu;
+    }
+
+    private static void addLink(JPopupMenu menu, String label, String url) {
+        if (url != null && !url.trim().isEmpty()) {
+            JMenuItem item = new JMenuItem(label);
+            item.addActionListener(e -> OS.openWebBrowser(url));
+            menu.add(item);
+        }
     }
 
     private boolean isBusy() {

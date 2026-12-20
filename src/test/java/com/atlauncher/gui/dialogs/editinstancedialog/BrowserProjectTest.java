@@ -23,14 +23,23 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
 import java.util.Collections;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
+import com.atlauncher.App;
 import com.atlauncher.constants.Constants;
+import com.atlauncher.data.Settings;
+import com.atlauncher.data.modrinth.ModrinthCategory;
+import com.atlauncher.data.modrinth.ModrinthProjectType;
+import com.atlauncher.gui.dialogs.ContentSearch;
+import com.atlauncher.utils.CurseForgeApi;
+import com.atlauncher.utils.ModrinthApi;
 import com.atlauncher.data.AddModRestriction;
 import com.atlauncher.data.DisableableMod;
 import com.atlauncher.data.ModManagement;
@@ -48,6 +57,55 @@ import com.atlauncher.gui.dialogs.ModrinthVersionSelectorDialog;
 
 class BrowserProjectTest {
     private final ModManagement target = mock(ModManagement.class);
+
+    @Test
+    void bukkitSearchKeepsCategoryAndPaginationWithoutAnExactGameVersion() {
+        Settings previous = App.settings;
+        try (MockedStatic<CurseForgeApi> api = mockStatic(CurseForgeApi.class)) {
+            App.settings = new Settings();
+            App.settings.addModRestriction = AddModRestriction.STRICT;
+            when(target.getMinecraftVersion()).thenReturn("1.21.1");
+            api.when(() -> CurseForgeApi.searchBukkitPlugins("world", 2, "Popularity", "12")).thenCallRealMethod();
+            ContentSearch.curseForge(target, "Plugins", "world", 2, "Popularity", "12");
+            api.verify(() -> CurseForgeApi.searchCurseForge(null, 5, "world", 2, null, "Popularity", 12));
+            CurseForgeProject project = new CurseForgeProject();
+            project.classId = 5;
+            assertEquals("bukkit-plugins", project.getClassUrlSlug());
+        } finally {
+            App.settings = previous;
+        }
+    }
+
+    @Test
+    void pluginCategoriesUseSharedTagsAndKeepLoaderFacets() {
+        ModrinthCategory shared = new ModrinthCategory();
+        shared.projectType = ModrinthProjectType.MOD;
+        shared.name = "management";
+        ModrinthCategory duplicate = new ModrinthCategory();
+        duplicate.projectType = ModrinthProjectType.PLUGIN;
+        duplicate.name = shared.name;
+        ModrinthCategory unrelated = new ModrinthCategory();
+        unrelated.projectType = ModrinthProjectType.SHADER;
+        unrelated.name = "cinematic";
+        try (MockedStatic<ModrinthApi> api = mockStatic(ModrinthApi.class)) {
+            api.when(ModrinthApi::getCategories).thenReturn(Arrays.asList(shared, unrelated, duplicate));
+            api.when(ModrinthApi::getCategoriesForPlugins).thenCallRealMethod();
+            assertEquals(1, ContentSearch.categories(false, "Plugins").size());
+            assertEquals("management", ContentSearch.categories(false, "Plugins").get(0).getValue());
+            api.when(() -> ModrinthApi.searchPluginsForPaper(null, "", 0, "downloads", shared.name))
+                .thenCallRealMethod();
+            api.when(() -> ModrinthApi.searchPluginsForPurpur(null, "", 0, "downloads", shared.name))
+                .thenCallRealMethod();
+            ModrinthApi.searchPluginsForPaper(null, "", 0, "downloads", shared.name);
+            ModrinthApi.searchPluginsForPurpur(null, "", 0, "downloads", shared.name);
+            api.verify(() -> ModrinthApi.searchModrinth(null, "", 0, "downloads",
+                Arrays.asList(Collections.singletonList("management"), Arrays.asList("paper", "bukkit", "spigot")),
+                ModrinthProjectType.PLUGIN));
+            api.verify(() -> ModrinthApi.searchModrinth(null, "", 0, "downloads",
+                Arrays.asList(Collections.singletonList("management"), Arrays.asList("purpur", "paper", "bukkit", "spigot")),
+                ModrinthProjectType.PLUGIN));
+        }
+    }
 
     @Test
     void installedVersionUsesProviderFileIdsEvenWhenLabelsMatch() {

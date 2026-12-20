@@ -50,7 +50,6 @@ import com.atlauncher.data.curseforge.CurseForgeProject;
 import com.atlauncher.data.minecraft.loaders.LoaderVersion;
 import com.atlauncher.exceptions.InvalidMinecraftVersion;
 import com.atlauncher.gui.card.CurseForgeFileDependencyCard;
-import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.DialogManager;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.managers.MinecraftManager;
@@ -359,51 +358,13 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
             }
         }
 
-        List<String> neoForgeForgeCompatabilityVersions = ConfigManager
-            .getConfigItem("loaders.neoforge.forgeCompatibleMinecraftVersions", new ArrayList<>());
-        boolean hasNeoForgeVersion = projectFiles.stream()
-            .anyMatch(v -> v.gameVersions.contains("NeoForge")
-                || (neoForgeForgeCompatabilityVersions.contains(instanceOrServer.getMinecraftVersion())
-                && v.gameVersions.contains("Forge")));
-        boolean hasForgeVersion = projectFiles.stream().anyMatch(v -> v.gameVersions.contains("Forge"));
-
-        // filter out files not for our loader (if browsing mods)
-        if (mod.getRootCategoryId() == Constants.CURSEFORGE_MODS_SECTION_ID) {
-            curseForgeFilesStream = curseForgeFilesStream.filter(cf -> {
-                if (cf.gameVersions.contains("Fabric") && loaderVersion != null
-                    && (loaderVersion.isFabric() || loaderVersion.isLegacyFabric()
-                    || loaderVersion.isQuilt()
-                    || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
-                    && instanceOrServer.getLoaderVersion().isForge() && !hasForgeVersion)
-                    || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
-                    && instanceOrServer.getLoaderVersion().isNeoForge()
-                    && !hasNeoForgeVersion))) {
-                    return true;
-                }
-
-                if (cf.gameVersions.contains("NeoForge") && loaderVersion != null
-                    && loaderVersion.isNeoForge()) {
-                    return true;
-                }
-
-                if (cf.gameVersions.contains("Forge") && loaderVersion != null
-                    && (loaderVersion.isForge()
-                    || (loaderVersion.isNeoForge()
-                    && neoForgeForgeCompatabilityVersions
-                    .contains(instanceOrServer.getMinecraftVersion())))) {
-                    return true;
-                }
-
-                if (cf.gameVersions.contains("Quilt") && loaderVersion != null
-                    && loaderVersion.isQuilt()) {
-                    return true;
-                }
-
-                // if there's no loaders, assume the mod is untagged so we should show it
-                return !cf.gameVersions.contains("Fabric") && !cf.gameVersions.contains("NeoForge")
-                    && !cf.gameVersions.contains("Forge") && !cf.gameVersions.contains("Quilt");
-            });
+        if (mod.getRootCategoryId() != Constants.CURSEFORGE_MODS_SECTION_ID) {
+            return curseForgeFilesStream.collect(Collectors.toList());
         }
+        List<CurseForgeFile> candidates = curseForgeFilesStream.collect(Collectors.toList());
+        java.util.function.Predicate<List<String>> matches = com.atlauncher.data.ContentCompatibility.compatibleLoader(
+            instanceOrServer, candidates.stream().map(file -> file.gameVersions), true);
+        curseForgeFilesStream = candidates.stream().filter(file -> matches.test(file.gameVersions));
 
         if (restriction != AddModRestriction.NONE) {
             curseForgeFilesStream = curseForgeFilesStream.filter(version -> {
@@ -411,7 +372,8 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
                     String fileName = version.fileName.toLowerCase(Locale.ENGLISH);
                     String displayName = version.displayName.toLowerCase(Locale.ENGLISH);
 
-                    if (loaderVersion != null && loaderVersion.isFabric()) {
+                    if (loaderVersion != null && (loaderVersion.isFabric() || loaderVersion.isLegacyFabric()
+                        || loaderVersion.isQuilt())) {
                         return !displayName.contains("-forge-") && !displayName.contains("(forge)")
                             && !displayName.contains("[forge") && !fileName.contains("forgemod");
                     }

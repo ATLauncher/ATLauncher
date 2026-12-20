@@ -619,7 +619,7 @@ public final class Download {
                 if (e instanceof SocketTimeoutException && tries < 3) {
                     LogManager.warn(String.format("Failed to download %s from %s due to timeout. Attempting again.",
                         this.to.getFileName().toString(), this.url));
-                    downloadFile(tries++);
+                    downloadFile(tries + 1);
                     return;
                 }
 

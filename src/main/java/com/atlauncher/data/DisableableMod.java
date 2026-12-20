@@ -27,7 +27,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
@@ -43,7 +42,6 @@ import com.atlauncher.data.curseforge.CurseForgeProject;
 import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.exceptions.InvalidMinecraftVersion;
-import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.managers.MinecraftManager;
 import com.atlauncher.network.Download;
@@ -235,6 +233,14 @@ public class DisableableMod implements Serializable {
         return this.curseForgeFileId;
     }
 
+    // A single Modrinth project can publish both a mod and a data pack.
+    public boolean matchesModrinthProject(String id, Type requested) {
+        if (modrinthProject == null || id == null || !id.equals(modrinthProject.id)) {
+            return false;
+        }
+        return (type == Type.datapack) == (requested == Type.datapack);
+    }
+
     public boolean isFromModrinth() {
         return this.modrinthProject != null && this.modrinthVersion != null;
     }
@@ -292,9 +298,25 @@ public class DisableableMod implements Serializable {
         return installReplacement(cachedFile, oldFile, newFile);
     }
 
+    static boolean installDownloaded(ModManagement target, List<DisableableMod> existing, Path cached, Path destination) {
+        if (existing.size() > 1) {
+            LogManager.warn("Multiple installed files match " + destination + ". Select a specific file to replace.");
+            return false;
+        }
+        Path old = null;
+        if (!existing.isEmpty()) {
+            File installed = existing.get(0).getActualFile(target);
+            if (installed == null) {
+                return false;
+            }
+            old = installed.toPath();
+        }
+        return installReplacement(cached, old, destination);
+    }
+
     private static boolean installReplacement(Path cachedFile, Path oldFile, Path newFile) {
         try {
-            if (!oldFile.equals(newFile) && Files.exists(newFile)) {
+            if (!newFile.equals(oldFile) && Files.exists(newFile)) {
                 LogManager.warn("Cannot replace " + oldFile + " because " + newFile + " already exists");
                 return false;
             }
@@ -303,12 +325,14 @@ public class DisableableMod implements Serializable {
             Path stagedFile = Files.createTempFile(newFile.getParent(), ".mod-update-", ".tmp");
             try {
                 Files.copy(cachedFile, stagedFile, StandardCopyOption.REPLACE_EXISTING);
-                if (oldFile.equals(newFile)) {
+                if (newFile.equals(oldFile)) {
                     Files.move(stagedFile, newFile, StandardCopyOption.REPLACE_EXISTING);
                 } else {
                     Files.move(stagedFile, newFile);
                     try {
-                        Files.deleteIfExists(oldFile);
+                        if (oldFile != null) {
+                            Files.deleteIfExists(oldFile);
+                        }
                     } catch (IOException e) {
                         Files.deleteIfExists(newFile);
                         throw e;
@@ -477,16 +501,28 @@ public class DisableableMod implements Serializable {
         return null;
     }
 
-    public String getWebsiteUrl() {
-        if (modrinthProject != null && modrinthProject.projectType != null && modrinthProject.slug != null) {
-            return modrinthProject.getWebsiteUrl();
-        }
-
+    public String getCurseForgeUrl() {
         if (curseForgeProject != null && curseForgeProject.hasWebsiteUrl()) {
             return curseForgeProject.getWebsiteUrl();
         }
+        // Pack manifests can identify a project before its full metadata is available.
+        Integer id = curseForgeProjectId;
+        if (curseForgeProject != null && curseForgeProject.id > 0) {
+            id = curseForgeProject.id;
+        }
+        return id != null && id > 0 ? "https://www.curseforge.com/projects/" + id : null;
+    }
 
-        return null;
+    public String getModrinthUrl() {
+        if (modrinthProject != null && modrinthProject.projectType != null && modrinthProject.slug != null
+            && !modrinthProject.slug.trim().isEmpty()) {
+            return modrinthProject.getWebsiteUrl();
+        }
+        String id = modrinthProject == null ? null : modrinthProject.id;
+        if ((id == null || id.trim().isEmpty()) && modrinthVersion != null) {
+            id = modrinthVersion.projectId;
+        }
+        return id != null && !id.trim().isEmpty() ? "https://modrinth.com/project/" + id : null;
     }
 
     public String getWikiUrl() {
@@ -614,8 +650,21 @@ public class DisableableMod implements Serializable {
         return details == null || details.description == null ? description : details.description;
     }
 
+    public String displayDescription(ModManagement target) {
+        if (modrinthProject != null && modrinthProject.description != null
+            && !modrinthProject.description.trim().isEmpty()) {
+            return modrinthProject.description;
+        }
+        if (curseForgeProject != null && curseForgeProject.summary != null
+            && !curseForgeProject.summary.trim().isEmpty()) {
+            return curseForgeProject.summary;
+        }
+        ModFileMetadata.Details details = fileMetadata == null ? null : fileMetadata.select(target.getLoaderVersion());
+        return details != null && details.description != null ? details.description : description;
+    }
+
     public String getIconUrl() {
-        if (modrinthProject != null) {
+        if (modrinthProject != null && modrinthProject.iconUrl != null && !modrinthProject.iconUrl.trim().isEmpty()) {
             return modrinthProject.iconUrl;
         }
 
@@ -637,27 +686,16 @@ public class DisableableMod implements Serializable {
         }
         this.modrinthProject = modrinthProject;
 
+        // Keep updates on the installed Minecraft version unless the user explicitly allows nearby versions.
+        AddModRestriction restriction = App.settings.addModRestriction == AddModRestriction.LAX
+            ? AddModRestriction.LAX : AddModRestriction.STRICT;
         List<ModrinthVersion> versions = ModrinthApi.getVersions(modrinthProject.id,
-            instanceOrServer.getMinecraftVersion(),
-            nonModTypes.contains(this.type) ? null : instanceOrServer.getLoaderVersion());
-
+            restriction == AddModRestriction.STRICT ? instanceOrServer.getMinecraftVersion() : null, null);
         if (versions == null) {
             return new Pair<>(false, null);
         }
-
-        Stream<ModrinthVersion> versionsStream = versions.stream()
-            .sorted(Comparator.comparing((ModrinthVersion version) -> version.datePublished).reversed());
-
-        if (this.type == Type.datapack) {
-            versionsStream = versionsStream.filter(v -> v.loaders != null && v.loaders.contains("datapack"));
-        }
-
-        if (App.settings.addModRestriction == AddModRestriction.STRICT) {
-            versionsStream = versionsStream.filter(
-                v -> v.gameVersions.contains(instanceOrServer.getMinecraftVersion()));
-        }
-
-        List<ModrinthVersion> filteredVersions = versionsStream.collect(Collectors.toList());
+        List<ModrinthVersion> filteredVersions = ContentCompatibility.modrinth(instanceOrServer, modrinthProject,
+            versions, type, restriction);
 
         if ((!reinstalling && filteredVersions.stream()
             .noneMatch(v -> ISODateTimeFormat.dateTimeParser().parseDateTime(v.datePublished)
@@ -705,43 +743,11 @@ public class DisableableMod implements Serializable {
             }
         }
 
-        // filter out files not for our loader
-        if (!nonModTypes.contains(this.type)) {
-            List<String> forgeCompatibleVersions = ConfigManager
-                .getConfigItem("loaders.neoforge.forgeCompatibleMinecraftVersions", Collections.emptyList());
-            curseForgeFilesStream = curseForgeFilesStream.filter(cf -> {
-                if (cf.gameVersions.contains("Fabric") && instanceOrServer.getLoaderVersion() != null
-                    && (instanceOrServer.getLoaderVersion().isFabric()
-                    || instanceOrServer.getLoaderVersion().isLegacyFabric()
-                    || instanceOrServer.getLoaderVersion().isQuilt())) {
-                    return true;
-                }
-
-                if (cf.gameVersions.contains("NeoForge") && instanceOrServer.getLoaderVersion() != null
-                    && instanceOrServer.getLoaderVersion().isNeoForge()) {
-                    return true;
-                }
-
-                if (cf.gameVersions.contains("Forge") && instanceOrServer.getLoaderVersion() != null
-                    && (instanceOrServer.getLoaderVersion().isForge()
-                        || (instanceOrServer.getLoaderVersion().isNeoForge()
-                            && forgeCompatibleVersions.contains(instanceOrServer.getMinecraftVersion())))) {
-                    return true;
-                }
-
-                if (cf.gameVersions.contains("Quilt") && instanceOrServer.getLoaderVersion() != null
-                    && instanceOrServer.getLoaderVersion().isQuilt()) {
-                    return true;
-                }
-
-                // if there's no loaders, assume the mod is untagged so we should show it
-                if (!cf.gameVersions.contains("Fabric") && !cf.gameVersions.contains("NeoForge")
-                    && !cf.gameVersions.contains("Forge") && !cf.gameVersions.contains("Quilt")) {
-                    return true;
-                }
-
-                return false;
-            });
+        if (!nonModTypes.contains(type) && type != Type.plugins) {
+            List<CurseForgeFile> candidates = curseForgeFilesStream.collect(Collectors.toList());
+            java.util.function.Predicate<List<String>> matches = ContentCompatibility.compatibleLoader(
+                instanceOrServer, candidates.stream().map(file -> file.gameVersions), true);
+            curseForgeFilesStream = candidates.stream().filter(file -> matches.test(file.gameVersions));
         }
 
         List<CurseForgeFile> filteredVersions = curseForgeFilesStream.collect(Collectors.toList());

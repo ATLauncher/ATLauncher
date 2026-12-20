@@ -23,10 +23,8 @@ import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.Window;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -43,7 +41,6 @@ import com.atlauncher.App;
 import com.atlauncher.constants.Constants;
 import com.atlauncher.data.AddModRestriction;
 import com.atlauncher.data.ModManagement;
-import com.atlauncher.data.minecraft.loaders.LoaderVersion;
 import com.atlauncher.data.modrinth.ModrinthDependency;
 import com.atlauncher.data.modrinth.ModrinthDependencyType;
 import com.atlauncher.data.modrinth.ModrinthDownloadMetadata;
@@ -51,12 +48,8 @@ import com.atlauncher.data.modrinth.ModrinthFile;
 import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthProjectType;
 import com.atlauncher.data.modrinth.ModrinthVersion;
-import com.atlauncher.exceptions.InvalidMinecraftVersion;
 import com.atlauncher.gui.card.ModrinthProjectDependencyCard;
-import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.DialogManager;
-import com.atlauncher.managers.LogManager;
-import com.atlauncher.managers.MinecraftManager;
 import com.atlauncher.network.Analytics;
 import com.atlauncher.utils.ComboItem;
 import com.atlauncher.utils.ModrinthApi;
@@ -496,84 +489,8 @@ public class ModrinthVersionSelectorDialog extends JDialog {
     public static List<ModrinthVersion> compatibleFiles(ModManagement instanceOrServer,
         ModrinthProject project, List<ModrinthVersion> versionsData, com.atlauncher.data.Type installType,
         AddModRestriction restriction) {
-        Stream<ModrinthVersion> modrinthVersionsStream = versionsData.stream()
-            .sorted(Comparator.comparing((ModrinthVersion version) -> version.datePublished).reversed());
-
-        LoaderVersion loaderVersion = instanceOrServer.getLoaderVersion();
-        String minecraftVersion = instanceOrServer.getMinecraftVersion();
-
-        if (restriction != AddModRestriction.NONE && loaderVersion != null
-            && project.projectType == ModrinthProjectType.MOD
-            && installType != com.atlauncher.data.Type.datapack) {
-            List<String> neoForgeForgeCompatabilityVersions = ConfigManager
-                .getConfigItem("loaders.neoforge.forgeCompatibleMinecraftVersions", new ArrayList<>());
-            boolean hasNeoForgeVersion = versionsData.stream()
-                .anyMatch(v -> v.loaders.contains("neoforge")
-                    || (neoForgeForgeCompatabilityVersions.contains(minecraftVersion)
-                    && v.loaders.contains("forge")));
-            boolean hasForgeVersion = versionsData.stream().anyMatch(v -> v.loaders.contains("forge"));
-            modrinthVersionsStream = modrinthVersionsStream.filter(v -> {
-                if (v.loaders.contains("fabric")
-                    && (loaderVersion.isFabric()
-                    || loaderVersion.isLegacyFabric()
-                    || loaderVersion.isQuilt()
-                    || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
-                    && loaderVersion.isForge() && !hasForgeVersion)
-                    || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
-                    && loaderVersion.isNeoForge() && !hasNeoForgeVersion))) {
-                    return true;
-                }
-
-                if (v.loaders.contains("legacy-fabric") && loaderVersion.isLegacyFabric()) {
-                    return true;
-                }
-
-                if (v.loaders.contains("neoforge") && loaderVersion.isNeoForge()) {
-                    return true;
-                }
-
-                if ((v.loaders.contains("paper") || v.loaders.contains("bukkit") || v.loaders.contains("spigot"))
-                    && loaderVersion.isPaper()) {
-                    return true;
-                }
-
-                if ((v.loaders.contains("purpur") || v.loaders.contains("paper") || v.loaders.contains("bukkit")
-                    || v.loaders.contains("spigot"))
-                    && loaderVersion.isPurpur()) {
-                    return true;
-                }
-
-                if (v.loaders.contains("forge") && (loaderVersion.isForge()
-                    || (loaderVersion.isNeoForge()
-                    && neoForgeForgeCompatabilityVersions.contains(minecraftVersion)))) {
-                    return true;
-                }
-
-                return v.loaders.contains("quilt") && loaderVersion.isQuilt();
-            });
-        }
-
-        if (installType == com.atlauncher.data.Type.datapack) {
-            modrinthVersionsStream = modrinthVersionsStream
-                .filter(v -> v.loaders != null && v.loaders.contains("datapack"));
-        }
-
-        if (restriction == AddModRestriction.STRICT) {
-            modrinthVersionsStream = modrinthVersionsStream.filter(v -> v.gameVersions.contains(minecraftVersion));
-        } else if (restriction == AddModRestriction.LAX) {
-            try {
-                List<String> minecraftVersionsToSearch = MinecraftManager
-                    .getMajorMinecraftVersions(minecraftVersion).stream().map(mv -> mv.id)
-                    .collect(Collectors.toList());
-
-                modrinthVersionsStream = modrinthVersionsStream.filter(
-                    v -> v.gameVersions.stream().anyMatch(minecraftVersionsToSearch::contains));
-            } catch (InvalidMinecraftVersion e) {
-                LogManager.logStackTrace(e);
-            }
-        }
-
-        return modrinthVersionsStream.collect(Collectors.toList());
+        return com.atlauncher.data.ContentCompatibility.modrinth(instanceOrServer, project, versionsData,
+            installType, restriction);
     }
 
     protected void getFiles() {

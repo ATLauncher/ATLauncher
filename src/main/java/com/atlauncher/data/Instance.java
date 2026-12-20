@@ -247,7 +247,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
     }
 
     public Pack getPack() {
-        if (this.isExternalPack() || this.isVanillaInstance()) {
+        if (this.isExternalPack() || this.isVanillaInstance() || launcher.packId == null) {
             return null;
         }
 
@@ -2378,7 +2378,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
             return isUpdatableExternalPack();
         }
 
-        return launcher.packId != 0 && getPack() != null;
+        return launcher.packId != null && launcher.packId != 0 && getPack() != null;
     }
 
     public void backup() {
@@ -3406,17 +3406,14 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
     @Override
     public void addFileFromCurseForge(CurseForgeProject mod, CurseForgeFile file, NetworkProgressable dialog) {
-        Path downloadLocation = FileSystem.DOWNLOADS.resolve(file.fileName);
-        Path finalLocation = mod.getInstanceDirectoryPath(this.getRoot()).resolve(file.fileName);
+        Path downloadLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, file.fileName);
+        Path finalLocation = FileUtils.resolveInside(mod.getInstanceDirectoryPath(this.getRoot()), file.fileName);
 
         // find mods with the same CurseForge project id
         List<DisableableMod> sameMods = this.launcher.mods.stream()
             .filter(installedMod -> installedMod.isFromCurseForge()
                 && installedMod.getCurseForgeModId() == mod.id)
             .collect(Collectors.toList());
-
-        // delete mod files that are the same mod id
-        sameMods.forEach(disableableMod -> Utils.delete(disableableMod.getFile(this)));
 
         Optional<CurseForgeFileHash> md5Hash = file.hashes.stream().filter(CurseForgeFileHash::isMd5)
             .findFirst();
@@ -3538,20 +3535,12 @@ public class Instance extends MinecraftVersion implements ModManagement {
                 }
             }
 
+            if (!fileLocation.exists()) {
+                downloadLocation = fileLocation2.toPath();
+            }
             if (mod.getRootCategoryId() == Constants.CURSEFORGE_WORLDS_SECTION_ID) {
                 FileUtils.createDirectory(this.getRoot().resolve("saves"));
-
                 ArchiveUtils.extract(downloadLocation, this.getRoot().resolve("saves"));
-            } else {
-                if (Files.exists(finalLocation)) {
-                    FileUtils.delete(finalLocation);
-                }
-
-                if (!Files.isDirectory(finalLocation.getParent())) {
-                    FileUtils.createDirectory(finalLocation.getParent());
-                }
-
-                FileUtils.copyFile(downloadLocation, finalLocation, true);
             }
         } else {
             com.atlauncher.network.Download download = com.atlauncher.network.Download.build().setUrl(file.downloadUrl)
@@ -3562,11 +3551,6 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
             if (mod.getRootCategoryId() == Constants.CURSEFORGE_WORLDS_SECTION_ID) {
                 download = download.unzipTo(this.getRoot().resolve("saves"));
-            } else {
-                download = download.copyTo(finalLocation);
-                if (Files.exists(finalLocation)) {
-                    FileUtils.delete(finalLocation);
-                }
             }
 
             if (md5Hash.isPresent()) {
@@ -3584,9 +3568,12 @@ public class Instance extends MinecraftVersion implements ModManagement {
                         .setContent("Failed to download " + file.fileName + ". Please try again later.").show();
                     return;
                 }
-            } else {
-                download.copy();
             }
+        }
+
+        if (mod.getRootCategoryId() != Constants.CURSEFORGE_WORLDS_SECTION_ID
+            && !DisableableMod.installDownloaded(this, sameMods, downloadLocation, finalLocation)) {
+            return;
         }
 
         // remove any mods that are from the same mod on CurseForge from the master mod
@@ -3667,15 +3654,14 @@ public class Instance extends MinecraftVersion implements ModManagement {
         }
         // find mods with the same Modrinth id
         List<DisableableMod> sameMods = this.launcher.mods.stream().filter(
-                installedMod -> installedMod.isFromModrinth()
-                    && installedMod.modrinthProject.id.equalsIgnoreCase(mod.id))
+                installedMod -> installedMod.matchesModrinthProject(mod.id, modType))
             .collect(Collectors.toList());
 
         ModrinthDownloadMetadata.Reason effectiveReason =
             sameMods.isEmpty() ? downloadReason : ModrinthDownloadMetadata.Reason.UPDATE;
 
         com.atlauncher.network.Download download = com.atlauncher.network.Download.build().setUrl(fileToDownload.url)
-            .downloadTo(downloadLocation).copyTo(finalLocation)
+            .downloadTo(downloadLocation)
             .withModrinthDownloadMetadata(ModrinthDownloadMetadata.from(effectiveReason, this.getMinecraftVersion(),
                 this.getLoaderVersion(), dependentVersionId))
             .withHttpClient(Network.createProgressClient(dialog));
@@ -3691,13 +3677,6 @@ public class Instance extends MinecraftVersion implements ModManagement {
             download = download.size(fileToDownload.size);
         }
 
-        if (Files.exists(finalLocation)) {
-            FileUtils.delete(finalLocation);
-        }
-
-        // delete mod files that are the same mod id
-        sameMods.forEach(disableableMod -> Utils.delete(disableableMod.getFile(this)));
-
         if (download.needToDownload()) {
             try {
                 download.downloadFile();
@@ -3708,14 +3687,14 @@ public class Instance extends MinecraftVersion implements ModManagement {
                     .show();
                 return;
             }
-        } else {
-            download.copy();
+        }
+        if (!DisableableMod.installDownloaded(this, sameMods, downloadLocation, finalLocation)) {
+            return;
         }
 
         // remove any mods that are from the same mod from the master mod list
         this.launcher.mods = this.launcher.mods.stream().filter(
-                installedMod -> !installedMod.isFromModrinth()
-                    || !installedMod.modrinthProject.id.equalsIgnoreCase(mod.id))
+                installedMod -> !installedMod.matchesModrinthProject(mod.id, modType))
             .collect(Collectors.toList());
 
         DisableableMod dm = new DisableableMod(mod.title, version.name, true, fileToDownload.filename, modType,
@@ -3753,8 +3732,8 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
     @NotNull
     private static Type getTypeFromModrinthMod(ModrinthProject mod, ModrinthVersion version, Type installType) {
-        if (installType == Type.datapack) {
-            return Type.datapack;
+        if (installType == Type.datapack || installType == Type.mods) {
+            return installType;
         }
 
         if (mod.projectType == ModrinthProjectType.DATAPACK

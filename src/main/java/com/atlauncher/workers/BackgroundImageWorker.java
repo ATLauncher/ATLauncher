@@ -49,6 +49,10 @@ public class BackgroundImageWorker extends SwingWorker<ImageIcon, Object> {
 
     @Override
     protected ImageIcon doInBackground() throws Exception {
+        return load(url, width, height, revision);
+    }
+
+    public static ImageIcon load(String url, int width, int height, String revision) throws Exception {
         if (url == null || HttpUrl.parse(url) == null) {
             return null;
         }

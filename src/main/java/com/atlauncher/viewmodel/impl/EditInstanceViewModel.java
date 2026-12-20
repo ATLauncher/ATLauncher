@@ -37,6 +37,8 @@ public final class EditInstanceViewModel {
     private Path root;
     private String version;
     private boolean vanilla;
+    private String loaderType;
+    private String loaderVersion;
 
     public EditInstanceViewModel(Instance instance) {
         this(instance, InstanceManager.getInstancesObservable());
@@ -58,7 +60,9 @@ public final class EditInstanceViewModel {
 
     public boolean needsRebuild(Instance next) {
         return displayed != next || !Objects.equals(name, next.getName()) || !Objects.equals(root, next.getRoot())
-            || !Objects.equals(version, next.id);
+            || !Objects.equals(version, next.id)
+            || !Objects.equals(loaderType, next.getLoaderVersion() == null ? null : next.getLoaderVersion().type)
+            || !Objects.equals(loaderVersion, next.getLoaderVersion() == null ? null : next.getLoaderVersion().version);
     }
 
     // Capture values separately because a rename mutates the existing instance.
@@ -68,6 +72,8 @@ public final class EditInstanceViewModel {
         name = next.getName();
         root = next.getRoot();
         version = next.id;
+        loaderType = next.getLoaderVersion() == null ? null : next.getLoaderVersion().type;
+        loaderVersion = next.getLoaderVersion() == null ? null : next.getLoaderVersion().version;
         vanilla = next.isVanillaInstance();
         return changed;
     }

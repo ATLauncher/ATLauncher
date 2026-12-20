@@ -29,6 +29,7 @@ import org.assertj.swing.data.Index;
 import org.assertj.swing.edt.GuiActionRunner;
 import org.assertj.swing.finder.WindowFinder;
 import org.assertj.swing.fixture.DialogFixture;
+import org.assertj.swing.fixture.FrameFixture;
 import org.assertj.swing.fixture.JButtonFixture;
 import org.assertj.swing.fixture.JComboBoxFixture;
 import org.assertj.swing.fixture.JPanelFixture;
@@ -40,6 +41,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.atlauncher.gui.card.InstanceCard;
+import com.atlauncher.gui.dialogs.editinstancedialog.EditDialog;
 
 import ui.mocks.MockHelper;
 
@@ -126,16 +128,30 @@ public class BasicLauncherUiTest extends AbstractUiTest {
         JPanelFixture instancesPanel = this.frame.panel("instancesPanel");
         instancesPanel.requireVisible();
 
-        JPanelFixture vanillaInstanceCard = instancesPanel
-                .panel(new GenericTypeMatcher<InstanceCard>(InstanceCard.class) {
-                    @Override
-                    protected boolean isMatching(InstanceCard instanceCard) {
-                        return instanceCard.getInstance().launcher.name.equals("Minecraft 1.16.4");
-                    }
-                });
+        GenericTypeMatcher<InstanceCard> installedCard = new GenericTypeMatcher<InstanceCard>(InstanceCard.class) {
+            @Override
+            protected boolean isMatching(InstanceCard card) {
+                return card.isShowing() && "Minecraft 1.16.4".equals(card.getInstance().launcher.name);
+            }
+        };
+        // The Instances tab renders its cards asynchronously after the install dialog closes.
+        Pause.pause(new Condition("Waits for the installed instance card") {
+            @Override
+            public boolean test() {
+                return !robot().finder().findAll(instancesPanel.target(), installedCard).isEmpty();
+            }
+        }, Timeout.timeout(15, TimeUnit.SECONDS));
+        JPanelFixture vanillaInstanceCard = instancesPanel.panel(installedCard);
         vanillaInstanceCard.requireVisible();
 
         vanillaInstanceCard.button(JButtonMatcher.withText("Play")).requireVisible().requireEnabled();
-        vanillaInstanceCard.button(JButtonMatcher.withText("Edit")).requireVisible().requireEnabled();
+        JButtonFixture edit = vanillaInstanceCard.button(JButtonMatcher.withText("Edit"));
+        edit.requireVisible().requireEnabled();
+        GuiActionRunner.execute(() -> edit.target().doClick());
+        FrameFixture editor = WindowFinder.findFrame(EditDialog.class).using(robot());
+        editor.requireVisible();
+        editor.button(JButtonMatcher.withText("Manage Data Packs")).requireVisible().requireEnabled();
+        editor.button(JButtonMatcher.withText("Change Minecraft Version")).requireVisible().requireEnabled();
+        GuiActionRunner.execute(() -> editor.target().dispose());
     }
 }

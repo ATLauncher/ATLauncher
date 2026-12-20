@@ -152,7 +152,7 @@ public class Server implements ModManagement {
     }
 
     public Pack getPack() {
-        if (this.isExternalPack() || this.isVanillaInstance()) {
+        if (this.isExternalPack() || this.isVanillaInstance() || packId == null) {
             return null;
         }
 
@@ -863,17 +863,14 @@ public class Server implements ModManagement {
 
     @Override
     public void addFileFromCurseForge(CurseForgeProject mod, CurseForgeFile file, NetworkProgressable dialog) {
-        Path downloadLocation = FileSystem.DOWNLOADS.resolve(file.fileName);
-        Path finalLocation = mod.getInstanceDirectoryPath(this.getRoot()).resolve(file.fileName);
+        Path downloadLocation = FileUtils.resolveInside(FileSystem.DOWNLOADS, file.fileName);
+        Path finalLocation = FileUtils.resolveInside(mod.getInstanceDirectoryPath(this.getRoot()), file.fileName);
 
         // find mods with the same CurseForge project id
         List<DisableableMod> sameMods = this.mods.stream()
             .filter(installedMod -> installedMod.isFromCurseForge()
                 && installedMod.getCurseForgeModId() == mod.id)
             .collect(Collectors.toList());
-
-        // delete mod files that are the same mod id
-        sameMods.forEach(disableableMod -> Utils.delete(disableableMod.getFile(this)));
 
         Optional<CurseForgeFileHash> md5Hash = file.hashes.stream().filter(CurseForgeFileHash::isMd5)
             .findFirst();
@@ -995,15 +992,12 @@ public class Server implements ModManagement {
                 }
             }
 
-            if (Files.exists(finalLocation)) {
-                FileUtils.delete(finalLocation);
+            if (!fileLocation.exists()) {
+                downloadLocation = fileLocation2.toPath();
             }
-
-            if (!Files.isDirectory(finalLocation.getParent())) {
-                FileUtils.createDirectory(finalLocation.getParent());
+            if (mod.getRootCategoryId() == Constants.CURSEFORGE_WORLDS_SECTION_ID) {
+                FileUtils.copyFile(downloadLocation, finalLocation, true);
             }
-
-            FileUtils.copyFile(downloadLocation, finalLocation, true);
         } else {
             com.atlauncher.network.Download download = com.atlauncher.network.Download.build().setUrl(file.downloadUrl)
                 .downloadTo(downloadLocation).size(file.fileLength)
@@ -1013,11 +1007,6 @@ public class Server implements ModManagement {
 
             if (mod.getRootCategoryId() == Constants.CURSEFORGE_WORLDS_SECTION_ID) {
                 download = download.unzipTo(this.getRoot().resolve("saves"));
-            } else {
-                download = download.copyTo(finalLocation);
-                if (Files.exists(finalLocation)) {
-                    FileUtils.delete(finalLocation);
-                }
             }
 
             if (md5Hash.isPresent()) {
@@ -1035,9 +1024,12 @@ public class Server implements ModManagement {
                         .setContent("Failed to download " + file.fileName + ". Please try again later.").show();
                     return;
                 }
-            } else {
-                download.copy();
             }
+        }
+
+        if (mod.getRootCategoryId() != Constants.CURSEFORGE_WORLDS_SECTION_ID
+            && !DisableableMod.installDownloaded(this, sameMods, downloadLocation, finalLocation)) {
+            return;
         }
 
         // remove any mods that are from the same mod on CurseForge from the master mod
@@ -1096,15 +1088,14 @@ public class Server implements ModManagement {
         }
         // find mods with the same Modrinth id
         List<DisableableMod> sameMods = this.mods.stream().filter(
-                installedMod -> installedMod.isFromModrinth()
-                    && installedMod.modrinthProject.id.equalsIgnoreCase(project.id))
+                installedMod -> installedMod.matchesModrinthProject(project.id, modType))
             .collect(Collectors.toList());
 
         ModrinthDownloadMetadata.Reason effectiveReason =
             sameMods.isEmpty() ? downloadReason : ModrinthDownloadMetadata.Reason.UPDATE;
 
         com.atlauncher.network.Download download = com.atlauncher.network.Download.build().setUrl(fileToDownload.url)
-            .downloadTo(downloadLocation).copyTo(finalLocation)
+            .downloadTo(downloadLocation)
             .withModrinthDownloadMetadata(ModrinthDownloadMetadata.from(effectiveReason, this.getMinecraftVersion(),
                 this.getLoaderVersion(), dependentVersionId))
             .withHttpClient(Network.createProgressClient(dialog));
@@ -1120,13 +1111,6 @@ public class Server implements ModManagement {
             download = download.size(fileToDownload.size);
         }
 
-        if (Files.exists(finalLocation)) {
-            FileUtils.delete(finalLocation);
-        }
-
-        // delete mod files that are the same mod id
-        sameMods.forEach(disableableMod -> Utils.delete(disableableMod.getFile(this)));
-
         if (download.needToDownload()) {
             try {
                 download.downloadFile();
@@ -1137,14 +1121,14 @@ public class Server implements ModManagement {
                     .show();
                 return;
             }
-        } else {
-            download.copy();
+        }
+        if (!DisableableMod.installDownloaded(this, sameMods, downloadLocation, finalLocation)) {
+            return;
         }
 
         // remove any mods that are from the same mod from the master mod list
         this.mods = this.mods.stream().filter(
-                installedMod -> !installedMod.isFromModrinth()
-                    || !installedMod.modrinthProject.id.equalsIgnoreCase(project.id))
+                installedMod -> !installedMod.matchesModrinthProject(project.id, modType))
             .collect(Collectors.toList());
 
         DisableableMod dm = new DisableableMod(project.title, version.name, true, fileToDownload.filename,
@@ -1182,8 +1166,8 @@ public class Server implements ModManagement {
     }
 
     private static Type getTypeFromModrinthMod(ModrinthProject project, ModrinthVersion version, Type installType) {
-        if (installType == Type.datapack) {
-            return Type.datapack;
+        if (installType == Type.datapack || installType == Type.mods || installType == Type.plugins) {
+            return installType;
         }
 
         if (project.projectType == ModrinthProjectType.DATAPACK

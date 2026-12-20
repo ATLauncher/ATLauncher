@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 import org.mini2Dx.gettext.GetText;
 
 import com.atlauncher.constants.Constants;
+import com.atlauncher.data.ContentCompatibility;
 import com.atlauncher.data.DisableableMod;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.ModPlatform;
@@ -57,14 +58,18 @@ final class BrowserProject {
         key = "cf:" + id;
         name = project.name;
         description = project.summary;
-        author = project.authors == null ? null : project.authors.stream()
+        author = authors(project);
+        downloads = project.downloadCount;
+        icon = project.getLogo().map(logo -> logo.getThumbnailUrl()).orElse(null);
+        website = project.getWebsiteUrl();
+    }
+
+    static String authors(CurseForgeProject project) {
+        return project.authors == null ? null : project.authors.stream()
             .map(contributor -> contributor.name)
             .filter(name -> name != null && !name.isEmpty())
             .distinct()
             .collect(Collectors.joining(", "));
-        downloads = project.downloadCount;
-        icon = project.getLogo().map(logo -> logo.getThumbnailUrl()).orElse(null);
-        website = project.getWebsiteUrl();
     }
 
     BrowserProject(String id, String title, String description, String icon, int downloads, String slug,
@@ -84,7 +89,7 @@ final class BrowserProject {
     DisableableMod installed(ModManagement target) {
         for (DisableableMod mod : target.getMods()) {
             if (curse != null ? Integer.valueOf(curse.id).equals(mod.curseForgeProjectId)
-                : mod.modrinthProject != null && id.equals(mod.modrinthProject.id)) {
+                : mod.matchesModrinthProject(id, type)) {
                 return mod;
             }
         }
@@ -156,6 +161,9 @@ final class BrowserProject {
                     ModrinthProject project = ModrinthApi.getProject(link.slug);
                     if (project != null && project.projectType != null
                         && (path(type).equals(project.projectType.name().toLowerCase(Locale.ROOT))
+                        || (type == Type.plugins && target.supportsPlugins()
+                            && ContentCompatibility.compatibleLoader(target, java.util.stream.Stream.empty(), false)
+                                .test(project.loaders))
                         || (type == Type.datapack && project.loaders != null && project.loaders.contains("datapack")))) {
                         result.results.add(new BrowserProject(project.id, project.title, project.description,
                             project.iconUrl, project.downloads, project.slug, null, type));

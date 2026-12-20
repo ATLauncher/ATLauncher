@@ -48,6 +48,8 @@ import java.util.function.Predicate;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
 import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
@@ -70,6 +72,15 @@ import com.atlauncher.data.AddModRestriction;
 import com.atlauncher.data.DisableableMod;
 import com.atlauncher.data.Instance;
 import com.atlauncher.data.InstanceLauncher;
+import com.atlauncher.data.MicrosoftAccount;
+import com.atlauncher.data.ftb.FTBPackManifest;
+import com.atlauncher.data.ftb.FTBPackVersionManifest;
+import com.atlauncher.data.modrinth.ModrinthProject;
+import com.atlauncher.data.modrinth.ModrinthVersion;
+import com.atlauncher.data.modrinth.pack.ModrinthModpackManifest;
+import com.atlauncher.data.technic.TechnicModpack;
+import com.atlauncher.managers.AccountManager;
+import com.atlauncher.viewmodel.impl.InstancesTabViewModel;
 import com.atlauncher.data.Server;
 import com.atlauncher.data.Settings;
 import com.atlauncher.data.Type;
@@ -86,6 +97,7 @@ import com.atlauncher.managers.InstanceManager;
 import com.atlauncher.managers.ServerManager;
 import com.atlauncher.themes.ATLauncherLaf;
 import com.atlauncher.utils.CurseForgeApi;
+import com.atlauncher.utils.OS;
 
 import io.github.asyncronous.toast.Toaster;
 
@@ -231,6 +243,234 @@ class EditDialogTest {
                 }
                 InstanceManager.removeInstance(target);
             });
+        }
+    }
+
+    @Test
+    void projectLinksFollowSelectedRowAndRefreshedMetadata() throws Exception {
+        Instance target = instance(UUID.randomUUID(), "Links");
+        SwingUtilities.invokeAndWait(() -> {
+            InstanceManager.addInstance(target);
+            try {
+                EditDialog.open(target, null);
+                ModsSection section = find(EditDialog.find(target), ModsSection.class);
+                JTable table = find(section, JTable.class);
+                DefaultTableModel model = (DefaultTableModel) table.getModel();
+                DisableableMod mod = new DisableableMod();
+                mod.type = Type.mods;
+                mod.file = "alpha.jar";
+                model.addRow(new Object[] { new DisableableMod(), true, "Zulu" });
+                model.addRow(new Object[] { mod, true, "Alpha" });
+                table.setRowSelectionInterval(0, 0);
+                assertEquals("Alpha", model.getValueAt(table.convertRowIndexToModel(0), 2));
+                verifyProjectLinks(section, false, false);
+                mod.curseForgeProjectId = 238222;
+                verifyProjectLinks(section, true, false);
+                mod.modrinthProject = new ModrinthProject();
+                mod.modrinthProject.slug = "jei";
+                JPopupMenu both = verifyProjectLinks(section, true, true);
+                try (org.mockito.MockedStatic<OS> browser = org.mockito.Mockito.mockStatic(OS.class)) {
+                    find(both, JMenuItem.class, item -> "Open on CurseForge".equals(item.getText())).doClick(0);
+                    find(both, JMenuItem.class, item -> "Open on Modrinth".equals(item.getText())).doClick(0);
+                    browser.verify(() -> OS.openWebBrowser("https://www.curseforge.com/projects/238222"));
+                    browser.verify(() -> OS.openWebBrowser("https://modrinth.com/mod/jei"));
+                }
+                table.addRowSelectionInterval(1, 1);
+                verifyProjectLinks(section, false, false);
+                table.setRowSelectionInterval(0, 0);
+                mod.curseForgeProjectId = null;
+                verifyProjectLinks(section, false, true);
+            } finally {
+                EditDialog.find(target).dispose();
+                InstanceManager.removeInstance(target);
+            }
+        });
+    }
+
+    private static JPopupMenu verifyProjectLinks(ModsSection section, boolean curseForge, boolean modrinth) {
+        JPopupMenu menu = section.createTableContextMenu();
+        assertNull(find(menu, JMenuItem.class, item -> "Open Website".equals(item.getText())));
+        assertEquals(curseForge, find(menu, JMenuItem.class, item -> "Open on CurseForge".equals(item.getText())) != null);
+        assertEquals(modrinth, find(menu, JMenuItem.class, item -> "Open on Modrinth".equals(item.getText())) != null);
+        return menu;
+    }
+
+    @Test
+    void installedDetailsFollowSortedSingleSelectionOnly() throws Exception {
+        Server target = new Server();
+        SwingUtilities.invokeAndWait(() -> {
+            DisableableMod first = new DisableableMod();
+            first.description = "Local description";
+            DisableableMod second = new DisableableMod();
+            second.curseForgeProject = new CurseForgeProject();
+            second.curseForgeProject.id = 238222;
+            second.modrinthProject = new ModrinthProject();
+            second.modrinthProject.slug = "jei";
+            second.curseForgeProject.summary = "Project description";
+            com.atlauncher.data.curseforge.CurseForgeAuthor author = new com.atlauncher.data.curseforge.CurseForgeAuthor();
+            author.name = "Example team";
+            second.curseForgeProject.authors = java.util.Collections.singletonList(author);
+            JTable table = new JTable(new Object[][] { { first, true, "Zulu", null }, { second, false, "Alpha", "1.2.3" } },
+                new String[] { "Mod", "Enabled", "Name", "Version" });
+            table.setAutoCreateRowSorter(true);
+            table.removeColumn(table.getColumnModel().getColumn(0));
+            table.getRowSorter().toggleSortOrder(2);
+            InstalledProjectPanel details = new InstalledProjectPanel(table, target);
+            owner.add(table);
+            owner.add(details, java.awt.BorderLayout.SOUTH);
+            owner.setSize(640, 400);
+            owner.setVisible(true);
+            assertFalse(details.isVisible());
+            table.setRowSelectionInterval(0, 0);
+        });
+        SwingUtilities.invokeAndWait(() -> {
+            InstalledProjectPanel details = find(owner, InstalledProjectPanel.class);
+            assertTrue(details.isShowing());
+            assertNotNull(find(details, JLabel.class, label -> "Alpha".equals(label.getText())));
+            assertNotNull(find(details, JLabel.class, label -> "by Example team".equals(label.getText())));
+            JTextArea description = find(details, JTextArea.class);
+            assertEquals("Project description", description.getText());
+            assertFalse(description.isFocusable());
+            assertFalse(description.isEnabled());
+            assertNotNull(find(details, JLabel.class, label -> "1.2.3".equals(label.getText())));
+            try (org.mockito.MockedStatic<OS> browser = org.mockito.Mockito.mockStatic(OS.class)) {
+                find(details, JButton.class, b -> "Open on CurseForge".equals(b.getToolTipText())).doClick(0);
+                find(details, JButton.class, b -> "Open on Modrinth".equals(b.getToolTipText())).doClick(0);
+                browser.verify(() -> OS.openWebBrowser("https://www.curseforge.com/projects/238222"));
+                browser.verify(() -> OS.openWebBrowser("https://modrinth.com/mod/jei"));
+            }
+            owner.validate();
+        });
+        SwingUtilities.invokeAndWait(() -> {
+            InstalledProjectPanel details = find(owner, InstalledProjectPanel.class);
+            assertEquals(1, find(details, JTextArea.class).getRows());
+            JTable table = find(owner, JTable.class);
+            DisableableMod mod = (DisableableMod) table.getModel().getValueAt(1, 0);
+            mod.curseForgeProject.summary = "First line\nSecond line";
+            table.getModel().setValueAt(mod, 1, 0);
+        });
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals(2, find(owner, JTextArea.class).getRows());
+            find(owner, JTable.class).addRowSelectionInterval(1, 1);
+        });
+        SwingUtilities.invokeAndWait(() -> {
+            assertFalse(find(owner, InstalledProjectPanel.class).isVisible());
+            find(owner, JTable.class).setRowSelectionInterval(1, 1);
+        });
+        SwingUtilities.invokeAndWait(() -> {
+            InstalledProjectPanel details = find(owner, InstalledProjectPanel.class);
+            assertFalse(details.isVisible());
+            find(owner, JTable.class).clearSelection();
+        });
+        SwingUtilities.invokeAndWait(() -> assertFalse(find(owner, InstalledProjectPanel.class).isVisible()));
+    }
+
+    @Test
+    void opensServerEditorForEveryLoader() throws Exception {
+        for (String loader : Arrays.asList("Vanilla", "Forge", "NeoForge", "Fabric", "LegacyFabric", "Quilt",
+            "Paper", "Purpur")) {
+            Server server = new Server();
+            server.name = loader;
+            server.ROOT = Files.createDirectory(directory.resolve(loader));
+            server.minecraftVersion = "1.20.1";
+            server.vanillaInstance = true;
+            if (!loader.equals("Vanilla")) {
+                server.loaderVersion = new LoaderVersion("1", false, loader);
+            }
+            SwingUtilities.invokeAndWait(() -> {
+                ServerManager.addServer(server);
+                try {
+                    EditDialog.open(server, null);
+                    EditDialog editor = EditDialog.find(server);
+                    String content = loader.equals("Paper") || loader.equals("Purpur") ? "Plugins" : "Mods";
+                    verifyShortcuts(editor, content, "Data Packs");
+                    assertEquals(!loader.equals("Vanilla"), button(editor, "Browse " + content).isEnabled());
+                    assertNull(button(editor, "Manage Resource Packs"));
+                    assertNull(button(editor, "Play"));
+                } finally {
+                    if (EditDialog.find(server) != null) {
+                        EditDialog.find(server).dispose();
+                    }
+                    ServerManager.removeServer(server);
+                }
+            });
+        }
+    }
+
+    @Test
+    void externalPacksDispatchUpdateAndReinstallToTheOpenInstance() throws Exception {
+        String[][] packs = { { "CurseForge", "Forge" }, { "FTB", "NeoForge" }, { "Modrinth", "Fabric" },
+            { "Technic", "LegacyFabric" }, { "TechnicSolder", "Quilt" } };
+        for (String[] pack : packs) {
+            String source = pack[0];
+            List<java.awt.Window> calls = new ArrayList<>();
+            Instance target = initialise(new Instance(new MinecraftVersion()) {
+                @Override
+                public void startReinstall(java.awt.Window parent) {
+                    assertTrue(calls.isEmpty());
+                    calls.add(parent);
+                }
+
+                @Override
+                public void update(java.awt.Window parent) {
+                    assertEquals(1, calls.size());
+                    calls.add(parent);
+                }
+            }, UUID.randomUUID(), source);
+            InstanceLauncher data = target.launcher;
+            data.vanillaInstance = false;
+            data.isPlayable = true;
+            data.loaderVersion = new LoaderVersion("1", false, pack[1]);
+            switch (source) {
+                case "CurseForge":
+                    data.curseForgeProject = new CurseForgeProject();
+                    data.curseForgeFile = new CurseForgeFile();
+                    break;
+                case "FTB":
+                    data.ftbPackManifest = new FTBPackManifest();
+                    data.ftbPackVersionManifest = new FTBPackVersionManifest();
+                    break;
+                case "Modrinth":
+                    data.modrinthManifest = new ModrinthModpackManifest();
+                    data.modrinthVersion = new ModrinthVersion();
+                    data.modrinthProject = new ModrinthProject();
+                    break;
+                default:
+                    data.technicModpack = new TechnicModpack();
+                    data.technicModpack.solder = source.equals("TechnicSolder") ? "solder" : null;
+            }
+            try {
+                SwingUtilities.invokeAndWait(() -> {
+                    InstanceManager.addInstance(target);
+                    try (org.mockito.MockedStatic<InstancesTabViewModel> updates =
+                        org.mockito.Mockito.mockStatic(InstancesTabViewModel.class)) {
+                        updates.when(() -> InstancesTabViewModel.getHasUpdateObservable(target))
+                            .thenReturn(io.reactivex.rxjava3.core.Observable.just(true));
+                        EditDialog.open(target, null);
+                    }
+                });
+                SwingUtilities.invokeAndWait(() -> {
+                    EditDialog editor = EditDialog.find(target);
+                    assertEquals(source, target.getPlatformName());
+                    assertTrue(button(editor, "Update").isShowing(), source);
+                    assertTrue(button(editor, "Reinstall").isShowing(), source);
+                    assertTrue(button(editor, "Browse Mods").isEnabled(), source);
+                    try (org.mockito.MockedStatic<AccountManager> accounts =
+                        org.mockito.Mockito.mockStatic(AccountManager.class)) {
+                        accounts.when(AccountManager::getSelectedAccount).thenReturn(mock(MicrosoftAccount.class));
+                        button(editor, "Reinstall").doClick(0);
+                        button(editor, "Update").doClick(0);
+                    }
+                    assertEquals(Arrays.asList(editor, editor), calls, source);
+                });
+            } finally {
+                SwingUtilities.invokeAndWait(() -> {
+                    if (EditDialog.find(target) != null) {
+                        EditDialog.find(target).dispose();
+                    }
+                    InstanceManager.removeInstance(target);
+                });
+            }
         }
     }
 

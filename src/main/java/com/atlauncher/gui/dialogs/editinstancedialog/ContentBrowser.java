@@ -268,6 +268,9 @@ final class ContentBrowser extends JPanel {
         updating = true;
         boolean curse = platform == ModPlatform.CURSEFORGE;
         String text = ConfigManager.getConfigItem(curse ? "platforms.curseforge.message" : "platforms.modrinth.message", null);
+        if (curse && type == Type.plugins && (text == null || text.isEmpty())) {
+            text = GetText.tr("Showing Bukkit plugins for all Minecraft versions. Check compatibility before installing.");
+        }
         notice.setText(text);
         notice.setVisible(text != null && !text.isEmpty());
         updateRecommendation();

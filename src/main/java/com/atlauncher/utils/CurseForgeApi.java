@@ -166,12 +166,12 @@ public class CurseForgeApi {
             categoryIdParam);
     }
 
-    public static List<CurseForgeProject> searchPlugins(String gameVersion, String query, int page, String sort,
+    public static List<CurseForgeProject> searchBukkitPlugins(String query, int page, String sort,
         String categoryId) {
         Integer categoryIdParam = Utils.getSafeIntegerFromString(categoryId);
 
-        // CurseForge plugins don't seem to update their supported versions often, so we have to just get all
-        return searchCurseForge(gameVersion, Constants.CURSEFORGE_PLUGINS_SECTION_ID, query, page, null, sort,
+        // Bukkit projects often omit the exact Minecraft patch version supported by Paper or Purpur.
+        return searchCurseForge(null, Constants.CURSEFORGE_PLUGINS_SECTION_ID, query, page, null, sort,
             categoryIdParam);
     }
 
