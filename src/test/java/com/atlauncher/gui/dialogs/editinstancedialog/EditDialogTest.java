@@ -19,6 +19,7 @@ package com.atlauncher.gui.dialogs.editinstancedialog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,6 +47,8 @@ import java.util.function.Predicate;
 
 import javax.swing.JButton;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.RowFilter;
@@ -63,20 +66,26 @@ import org.mockito.MockedConstruction;
 import com.atlauncher.App;
 import com.atlauncher.Data;
 import com.atlauncher.Launcher;
+import com.atlauncher.data.AddModRestriction;
 import com.atlauncher.data.DisableableMod;
 import com.atlauncher.data.Instance;
 import com.atlauncher.data.InstanceLauncher;
 import com.atlauncher.data.Server;
 import com.atlauncher.data.Settings;
 import com.atlauncher.data.Type;
+import com.atlauncher.data.curseforge.CurseForgeFile;
+import com.atlauncher.data.curseforge.CurseForgeProject;
 import com.atlauncher.data.minecraft.JavaRuntimes;
 import com.atlauncher.data.minecraft.MinecraftVersion;
 import com.atlauncher.data.minecraft.loaders.LoaderVersion;
 import com.atlauncher.evnt.manager.MinecraftLaunchManager;
+import com.atlauncher.gui.card.ServerCard;
 import com.atlauncher.gui.panels.LoadingPanel;
+import com.atlauncher.interfaces.NetworkProgressable;
 import com.atlauncher.managers.InstanceManager;
 import com.atlauncher.managers.ServerManager;
 import com.atlauncher.themes.ATLauncherLaf;
+import com.atlauncher.utils.CurseForgeApi;
 
 import io.github.asyncronous.toast.Toaster;
 
@@ -137,6 +146,112 @@ class EditDialogTest {
     }
 
     @Test
+    void serializesInstallsAndRecoversAfterFailedDownload() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
+        CompletableFuture<Integer> completed = new CompletableFuture<>();
+        List<Integer> calls = new ArrayList<>();
+        Instance target = initialise(new Instance(new MinecraftVersion()) {
+            @Override
+            public void addFileFromCurseForge(CurseForgeProject project, CurseForgeFile file, NetworkProgressable progress) {
+                calls.add(project.id);
+                if (project.id == 1) {
+                    started.countDown();
+                    try {
+                        release.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return;
+                }
+                DisableableMod added = new DisableableMod();
+                added.curseForgeProjectId = project.id;
+                added.curseForgeFileId = file.id;
+                launcher.mods.add(added);
+                completed.complete(file.id);
+            }
+        }, UUID.randomUUID(), "Browser");
+        target.launcher.loaderVersion = new LoaderVersion("0.17", false, "Fabric");
+        target.launcher.mods = new ArrayList<>();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                InstanceManager.addInstance(target);
+                EditDialog.open(target, ModsSection.class);
+                EditDialog editor = EditDialog.find(target);
+                ModsSection mods = find(editor, ModsSection.class);
+                JTabbedPane tabs = find(mods, JTabbedPane.class);
+                assertEquals("Installed", tabs.getTitleAt(0));
+                assertEquals("Browse", tabs.getTitleAt(1));
+                JButton addFile = button(mods, "Add File");
+                JButton browse = button(mods, "Browse Mods");
+                assertTrue(browse.isEnabled());
+                Container sidebar = addFile.getParent();
+                assertSame(browse, sidebar.getComponent(sidebar.getComponentZOrder(addFile) + 1));
+                assertTrue(button(editor, "Browse Data Packs").isEnabled());
+                assertTrue(button(editor, "Browse Resource Packs").isEnabled());
+                assertTrue(button(editor, "Browse Shader Packs").isEnabled());
+                ContentBrowser browser = find(mods, ContentBrowser.class);
+                try (org.mockito.MockedStatic<CurseForgeApi> api = org.mockito.Mockito.mockStatic(CurseForgeApi.class)) {
+                    for (int id : new int[] { 1, 1, 2 }) {
+                        CurseForgeProject source = new CurseForgeProject();
+                        source.id = id;
+                        source.name = "Example " + id;
+                        source.categories = new ArrayList<>();
+                        BrowserProject project = new BrowserProject(source, Type.mods);
+                        api.when(() -> CurseForgeApi.getFilesForProject(id)).thenReturn(Arrays.asList(
+                            BrowserProjectTest.file(9, target.id, "Fabric"), BrowserProjectTest.file(8, target.id, "Fabric")));
+                        editor.installs.enqueue(browser, project,
+                            new ContentInstallQueue.Versions(target, project, AddModRestriction.STRICT), 1);
+                    }
+                }
+                assertFalse(button(editor, "Play").isEnabled());
+                assertTrue(EditDialog.isInstallingContent(target));
+                InstanceActions.run(target, () -> { throw new AssertionError("Concurrent operation"); });
+            });
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            assertEquals(Arrays.asList(1), calls);
+            release.countDown();
+            assertEquals(8, completed.get(5, TimeUnit.SECONDS));
+            CompletableFuture<Void> idle = new CompletableFuture<>();
+            SwingUtilities.invokeAndWait(() -> {
+                JButton play = button(EditDialog.find(target), "Play");
+                play.addPropertyChangeListener("enabled", e -> idle.complete(null));
+                if (play.isEnabled()) {
+                    idle.complete(null);
+                }
+            });
+            idle.get(5, TimeUnit.SECONDS);
+            assertEquals(Arrays.asList(1, 2), calls);
+        } finally {
+            release.countDown();
+            SwingUtilities.invokeAndWait(() -> {
+                EditDialog editor = EditDialog.find(target);
+                if (editor != null) {
+                    editor.dispose();
+                }
+                InstanceManager.removeInstance(target);
+            });
+        }
+    }
+
+    @Test
+    void vanillaAndModdedServersUseTheSameEditButton() throws Exception {
+        Server server = new Server();
+        server.name = "Test";
+        server.ROOT = directory;
+        server.minecraftVersion = "1.20.1";
+        server.vanillaInstance = true;
+        SwingUtilities.invokeAndWait(() -> {
+            assertTrue(button(new ServerCard(server), "Edit").isEnabled());
+            server.loaderVersion = new LoaderVersion("0.17", false, "Fabric");
+            ServerCard card = new ServerCard(server);
+            assertTrue(button(card, "Edit").isEnabled());
+            assertNull(button(card, "Add Mods"));
+            assertNull(button(card, "Edit Mods"));
+        });
+    }
+
+    @Test
     void followsReplacementRenameLaunchAndDeletion() throws Exception {
         Instance original = instance(UUID.randomUUID(), "First");
         Instance replacement = instance(original.uuid, "Second");
@@ -158,7 +273,9 @@ class EditDialogTest {
                 assertEquals("Now", information.getTimeAgo(Instant.now().minusMillis(100)));
                 assertEquals("Now", information.getTimeAgo(Instant.now().plusSeconds(5)));
                 assertTrue(button(opened[0], "Install NeoForge").isEnabled());
+                assertFalse(button(opened[0], "Browse Mods").isEnabled());
                 verifyFilteredReinstall(opened[0]);
+                verifyShortcuts(opened[0], "Mods", "Data Packs", "Resource Packs", "Shader Packs");
                 InstanceActions.run(original, () -> {
                     InstanceActions.run(original, () -> {
                         throw new AssertionError("Nested operation");
@@ -196,9 +313,29 @@ class EditDialogTest {
                 assertNull(EditDialog.find(original));
                 assertFalse(Files.exists(replacement.ROOT));
                 ServerManager.addServer(server);
-                EditDialog.open(server, null);
+                ServerCard card = new ServerCard(server);
+                card.onRelocalization();
+                assertNull(button(card, "Add Plugins"));
+                assertNull(button(card, "Edit Plugins"));
+                button(card, "Edit").doClick();
                 EditDialog serverEditor = EditDialog.find(server);
-                assertTrue(button(serverEditor, "Manage Plugins").isVisible());
+                InformationSection info = find(serverEditor, InformationSection.class);
+                assertNotNull(find(info, JLabel.class, label -> "0".equals(label.getText())));
+                assertNotNull(find(info, JLabel.class, label -> "Never".equals(label.getText())));
+                assertNotNull(find(info, JLabel.class, label -> "Unknown".equals(label.getText())));
+                assertNull(find(info, JLabel.class, label -> "Total Time Played: ".equals(label.getText())));
+                server.numLaunches = 3;
+                server.lastLaunched = Instant.now();
+                server.createdAt = Instant.now().minusSeconds(3600);
+                info.updateUIState();
+                assertNotNull(find(info, JLabel.class, label -> "3".equals(label.getText())));
+                assertNull(find(info, JLabel.class, label -> "Never".equals(label.getText())));
+                assertNull(find(info, JLabel.class, label -> "Unknown".equals(label.getText())));
+                assertNull(button(serverEditor, "Manage Mods"));
+                assertNull(button(serverEditor, "Manage Resource Packs"));
+                verifyShortcuts(serverEditor, "Plugins", "Data Packs");
+                assertTrue(button(serverEditor, "Browse Plugins").isEnabled());
+                assertNull(button(serverEditor, "Browse Data Packs"));
                 assertNull(button(serverEditor, "Manage Shader Packs"));
                 assertNull(button(serverEditor, "Play"));
                 assertNull(button(serverEditor, "Install NeoForge"));
@@ -265,7 +402,7 @@ class EditDialogTest {
             assertTrue(otherTabs.await(10, TimeUnit.SECONDS));
             SwingUtilities.invokeAndWait(() -> {
                 EditDialog editor = EditDialog.find(target);
-                editor.selectModsSection();
+                button(editor, "Manage Mods").doClick(0);
                 ModsSection section = find(editor, ModsSection.class);
                 assertTrue(find(section, LoadingPanel.class).isShowing());
                 assertFalse(find(section, JTable.class).isShowing());
@@ -285,7 +422,7 @@ class EditDialogTest {
                 ResourcePacksSection resources = find(editor, ResourcePacksSection.class);
                 assertTrue(find(resources, JTable.class).isShowing());
                 assertNull(find(resources, LoadingPanel.class));
-                editor.selectModsSection();
+                button(editor, "Manage Mods").doClick(0);
                 assertTrue(find(find(editor, ModsSection.class), LoadingPanel.class).isShowing());
             });
             release.countDown();
@@ -328,6 +465,17 @@ class EditDialogTest {
             assertEquals(1, dialogs.constructed().size());
             assertEquals(Arrays.asList(first, second), requests.get(0));
         }
+    }
+
+    private static void verifyShortcuts(EditDialog editor, String... titles) {
+        JTabbedPane tabs = find(editor, JTabbedPane.class);
+        for (int i = 0; i < titles.length; i++) {
+            tabs.setSelectedIndex(0);
+            assertEquals(titles[i], tabs.getTitleAt(i + 1));
+            button(editor, "Manage " + titles[i]).doClick(0);
+            assertEquals(i + 1, tabs.getSelectedIndex());
+        }
+        tabs.setSelectedIndex(0);
     }
 
     private static JButton button(Container root, String text) {

@@ -388,7 +388,7 @@ public class CurseForgeApi {
         return getProjectBySlug(slug, Constants.CURSEFORGE_MODPACKS_SECTION_ID);
     }
 
-    private static CurseForgeProject getProjectBySlug(String slug, int classId) {
+    public static CurseForgeProject getProjectBySlug(String slug, int classId) {
         String url = String.format(Locale.ENGLISH, "%s/mods/search?gameId=432&slug=%s&classId=%s",
             Constants.CURSEFORGE_CORE_API_URL,
             slug, classId);

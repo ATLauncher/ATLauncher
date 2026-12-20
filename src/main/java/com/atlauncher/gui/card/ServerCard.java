@@ -56,8 +56,7 @@ public class ServerCard extends CollapsiblePanel {
     private final JButton launchAndCloseButton = new JButton(GetText.tr("Launch & Close"));
     private final JButton launchWithGui = new JButton(GetText.tr("Launch With GUI"));
     private final JButton launchWithGuiAndClose = new JButton(GetText.tr("Launch With GUI & Close"));
-    private final JButton addButton = new JButton(GetText.tr("Add Mods"));
-    private final JButton editButton = new JButton(GetText.tr("Edit Mods"));
+    private final JButton editButton = new JButton(GetText.tr("Edit"));
     private final JButton backupButton = new JButton(GetText.tr("Backup"));
     private final JButton deleteButton = new JButton(GetText.tr("Delete"));
     private final JButton openButton = new JButton(GetText.tr("Open Folder"));
@@ -115,17 +114,7 @@ public class ServerCard extends CollapsiblePanel {
         top.add(this.launchWithGui);
         top.add(this.launchWithGuiAndClose);
 
-        if (server.loaderVersion != null) {
-            // Paper/Purpur only supports plugins and not mods, so update the button text to be clear
-            if (server.loaderVersion.isPaper() || server.loaderVersion.isPurpur()) {
-                this.addButton.setText(GetText.tr("Add Plugins"));
-                this.editButton.setText(GetText.tr("Edit Plugins"));
-            }
-
-            bottom.add(this.addButton);
-            bottom.add(this.editButton);
-        }
-
+        bottom.add(this.editButton);
         bottom.add(this.backupButton);
         bottom.add(this.deleteButton);
         bottom.add(this.getHelpButton);
@@ -154,18 +143,49 @@ public class ServerCard extends CollapsiblePanel {
         this.addMouseListeners();
     }
 
+    private boolean installingContent() {
+        if (!EditDialog.isInstallingContent(server)) {
+            return false;
+        }
+        App.TOASTER.pop(GetText.tr("Please wait for the installation queue to finish."));
+        return true;
+    }
+
     private void addActionListeners() {
-        this.launchButton.addActionListener(e -> server.launch("nogui", false));
-        this.launchAndCloseButton.addActionListener(e -> server.launch("nogui", true));
-        this.launchWithGui.addActionListener(e -> server.launch(false));
-        this.launchWithGuiAndClose.addActionListener(e -> server.launch(true));
+        this.launchButton.addActionListener(e -> {
+            if (!installingContent()) {
+                server.launch("nogui", false);
+            }
+        });
+        this.launchAndCloseButton.addActionListener(e -> {
+            if (!installingContent()) {
+                server.launch("nogui", true);
+            }
+        });
+        this.launchWithGui.addActionListener(e -> {
+            if (!installingContent()) {
+                server.launch(false);
+            }
+        });
+        this.launchWithGuiAndClose.addActionListener(e -> {
+            if (!installingContent()) {
+                server.launch(true);
+            }
+        });
         this.editButton.addActionListener(e -> {
             Analytics.trackEvent(AnalyticsEvent.forServerEvent("server_edit", server));
 
             openEditServerDialog();
         });
-        this.backupButton.addActionListener(e -> server.backup());
+        this.backupButton.addActionListener(e -> {
+            if (!installingContent()) {
+                server.backup();
+            }
+        });
         this.deleteButton.addActionListener(e -> {
+            if (installingContent()) {
+                return;
+            }
             int ret = DialogManager.yesNoDialog(false).setTitle(GetText.tr("Delete Server"))
                 .setContent(GetText.tr("Are you sure you want to delete this server?")).setType(DialogManager.ERROR)
                 .show();
@@ -194,6 +214,9 @@ public class ServerCard extends CollapsiblePanel {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getButton() == MouseEvent.BUTTON1 && e.getClickCount() >= 2) {
+                    if (installingContent()) {
+                        return;
+                    }
                     if (OS.isMac()) {
                         server.launch(false);
                     } else {
@@ -271,17 +294,9 @@ public class ServerCard extends CollapsiblePanel {
         this.launchAndCloseButton.setText(GetText.tr("Launch & Close"));
         this.launchWithGui.setText(GetText.tr("Launch With GUI"));
         this.launchWithGuiAndClose.setText(GetText.tr("Launch With GUI & Close"));
+        this.editButton.setText(GetText.tr("Edit"));
         this.backupButton.setText(GetText.tr("Backup"));
         this.deleteButton.setText(GetText.tr("Delete"));
         this.openButton.setText(GetText.tr("Open Folder"));
-
-        // Paper/Purpur only supports plugins and not mods, so update the button text to be clear
-        if (server.loaderVersion != null && (server.loaderVersion.isPaper() || server.loaderVersion.isPurpur())) {
-            this.addButton.setText(GetText.tr("Add Plugins"));
-            this.editButton.setText(GetText.tr("Edit Plugins"));
-        } else {
-            this.addButton.setText(GetText.tr("Add Mods"));
-            this.editButton.setText(GetText.tr("Edit Mods"));
-        }
     }
 }

@@ -62,12 +62,23 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
     private int filesLength = 0;
     private final CurseForgeProject mod;
     private final ModManagement instanceOrServer;
+    private CurseForgeFile requestedFile;
     private Integer installedFileId = null;
     private boolean selectNewest = true;
 
     private final JPanel dependenciesPanel = new JPanel(new FlowLayout());
     private JScrollPane scrollPane;
     private JButton addButton;
+    private boolean reviewingReplacement;
+    private boolean confirmed;
+
+    public boolean confirmReplacement() {
+        reviewingReplacement = true;
+        addButton.setText(GetText.tr("Continue"));
+        setVisible(true);
+        return confirmed;
+    }
+
     private JButton viewModButton;
     private JButton viewFileButton;
     private JLabel versionsLabel;
@@ -77,6 +88,15 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
 
     public CurseForgeProjectFileSelectorDialog(CurseForgeProject mod, ModManagement instanceOrServer) {
         this(App.launcher.getParent(), mod, instanceOrServer);
+    }
+
+    public CurseForgeProjectFileSelectorDialog(Window parent, CurseForgeProject mod, ModManagement instanceOrServer,
+        CurseForgeFile requestedFile) {
+        super(parent, ModalityType.DOCUMENT_MODAL);
+        this.mod = mod;
+        this.instanceOrServer = instanceOrServer;
+        this.requestedFile = requestedFile;
+        setupComponents();
     }
 
     public CurseForgeProjectFileSelectorDialog(Window parent, CurseForgeProject mod, ModManagement instanceOrServer) {
@@ -175,6 +195,11 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
         bottom.setLayout(new FlowLayout());
 
         addButton.addActionListener(e -> {
+            if (reviewingReplacement) {
+                confirmed = true;
+                dispose();
+                return;
+            }
             CurseForgeFile file = (CurseForgeFile) filesDropdown.getSelectedItem();
 
             ProgressDialog<Void> progressDialog = new ProgressDialog<>(
@@ -224,8 +249,38 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
         // this file has dependencies
         if (!selectedFile.dependencies.isEmpty()) {
             // check to see which required ones we don't already have
-            List<CurseForgeFileDependency> dependencies = selectedFile.dependencies.stream()
-                .filter(dependency -> dependency.isRequired())
+            List<CurseForgeFileDependency> dependencies = missingDependencies(instanceOrServer, selectedFile);
+
+            if (!dependencies.isEmpty()) {
+                dependenciesPanel.removeAll();
+
+                dependencies.forEach(dependency -> dependenciesPanel
+                    .add(new CurseForgeFileDependencyCard(this, dependency, instanceOrServer)));
+
+                dependenciesPanel.setLayout(new GridLayout(dependencies.size() < 2 ? 1 : dependencies.size() / 2,
+                    (dependencies.size() / 2) + 1));
+
+                setSize(550, 450);
+                setLocationRelativeTo(App.launcher.getParent());
+
+                dependenciesPanel.setVisible(true);
+
+                scrollPane.repaint();
+                scrollPane.validate();
+            } else {
+                setSize(550, 200);
+            }
+        } else {
+            setSize(550, 200);
+        }
+    }
+
+    public static List<CurseForgeFileDependency> missingDependencies(ModManagement instanceOrServer, CurseForgeFile selectedFile) {
+        if (selectedFile.dependencies == null) {
+            return java.util.Collections.emptyList();
+        }
+        return selectedFile.dependencies.stream()
+                .filter(CurseForgeFileDependency::isRequired)
                 .filter(dependency -> {
                     if (dependency.modId != Constants.CURSEFORGE_FABRIC_MOD_ID) {
                         return true;
@@ -271,29 +326,109 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
                             && installedMod.getCurseForgeModId() == dependency.modId;
                     }))
                 .collect(Collectors.toList());
+    }
 
-            if (!dependencies.isEmpty()) {
-                dependenciesPanel.removeAll();
+    public static List<CurseForgeFile> compatibleFiles(ModManagement instanceOrServer,
+        CurseForgeProject mod, List<CurseForgeFile> projectFiles) {
+        return compatibleFiles(instanceOrServer, mod, projectFiles, App.settings.addModRestriction);
+    }
 
-                dependencies.forEach(dependency -> dependenciesPanel
-                    .add(new CurseForgeFileDependencyCard(this, dependency, instanceOrServer)));
+    public static List<CurseForgeFile> compatibleFiles(ModManagement instanceOrServer,
+        CurseForgeProject mod, List<CurseForgeFile> projectFiles,
+        AddModRestriction restriction) {
+        LoaderVersion loaderVersion = instanceOrServer.getLoaderVersion();
+        Stream<CurseForgeFile> curseForgeFilesStream = projectFiles.stream()
+            .sorted(Comparator.comparingInt((CurseForgeFile file) -> file.id).reversed());
 
-                dependenciesPanel.setLayout(new GridLayout(dependencies.size() < 2 ? 1 : dependencies.size() / 2,
-                    (dependencies.size() / 2) + 1));
+        if (restriction == AddModRestriction.STRICT) {
+            curseForgeFilesStream = curseForgeFilesStream.filter(
+                file -> mod.getRootCategoryId() == Constants.CURSEFORGE_RESOURCE_PACKS_SECTION_ID
+                    || mod.getRootCategoryId() == Constants.CURSEFORGE_PLUGINS_SECTION_ID
+                    || file.gameVersions.contains(instanceOrServer.getMinecraftVersion()));
+        } else if (restriction == AddModRestriction.LAX) {
+            try {
+                List<String> minecraftVersionsToSearch = MinecraftManager
+                    .getMajorMinecraftVersions(instanceOrServer.getMinecraftVersion()).stream().map(mv -> mv.id)
+                    .collect(Collectors.toList());
 
-                setSize(550, 450);
-                setLocationRelativeTo(App.launcher.getParent());
-
-                dependenciesPanel.setVisible(true);
-
-                scrollPane.repaint();
-                scrollPane.validate();
-            } else {
-                setSize(550, 200);
+                curseForgeFilesStream = curseForgeFilesStream
+                    .filter(v -> v.gameVersions.stream()
+                        .anyMatch(minecraftVersionsToSearch::contains));
+            } catch (InvalidMinecraftVersion e) {
+                LogManager.logStackTrace(e);
             }
-        } else {
-            setSize(550, 200);
         }
+
+        List<String> neoForgeForgeCompatabilityVersions = ConfigManager
+            .getConfigItem("loaders.neoforge.forgeCompatibleMinecraftVersions", new ArrayList<>());
+        boolean hasNeoForgeVersion = projectFiles.stream()
+            .anyMatch(v -> v.gameVersions.contains("NeoForge")
+                || (neoForgeForgeCompatabilityVersions.contains(instanceOrServer.getMinecraftVersion())
+                && v.gameVersions.contains("Forge")));
+        boolean hasForgeVersion = projectFiles.stream().anyMatch(v -> v.gameVersions.contains("Forge"));
+
+        // filter out files not for our loader (if browsing mods)
+        if (mod.getRootCategoryId() == Constants.CURSEFORGE_MODS_SECTION_ID) {
+            curseForgeFilesStream = curseForgeFilesStream.filter(cf -> {
+                if (cf.gameVersions.contains("Fabric") && loaderVersion != null
+                    && (loaderVersion.isFabric() || loaderVersion.isLegacyFabric()
+                    || loaderVersion.isQuilt()
+                    || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
+                    && instanceOrServer.getLoaderVersion().isForge() && !hasForgeVersion)
+                    || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
+                    && instanceOrServer.getLoaderVersion().isNeoForge()
+                    && !hasNeoForgeVersion))) {
+                    return true;
+                }
+
+                if (cf.gameVersions.contains("NeoForge") && loaderVersion != null
+                    && loaderVersion.isNeoForge()) {
+                    return true;
+                }
+
+                if (cf.gameVersions.contains("Forge") && loaderVersion != null
+                    && (loaderVersion.isForge()
+                    || (loaderVersion.isNeoForge()
+                    && neoForgeForgeCompatabilityVersions
+                    .contains(instanceOrServer.getMinecraftVersion())))) {
+                    return true;
+                }
+
+                if (cf.gameVersions.contains("Quilt") && loaderVersion != null
+                    && loaderVersion.isQuilt()) {
+                    return true;
+                }
+
+                // if there's no loaders, assume the mod is untagged so we should show it
+                return !cf.gameVersions.contains("Fabric") && !cf.gameVersions.contains("NeoForge")
+                    && !cf.gameVersions.contains("Forge") && !cf.gameVersions.contains("Quilt");
+            });
+        }
+
+        if (restriction != AddModRestriction.NONE) {
+            curseForgeFilesStream = curseForgeFilesStream.filter(version -> {
+                if (!version.gameVersions.contains("Forge") && !version.gameVersions.contains("Fabric")) {
+                    String fileName = version.fileName.toLowerCase(Locale.ENGLISH);
+                    String displayName = version.displayName.toLowerCase(Locale.ENGLISH);
+
+                    if (loaderVersion != null && loaderVersion.isFabric()) {
+                        return !displayName.contains("-forge-") && !displayName.contains("(forge)")
+                            && !displayName.contains("[forge") && !fileName.contains("forgemod");
+                    }
+
+                    if (loaderVersion != null && !loaderVersion.isFabric()) {
+                        // if it's Forge, and the gameVersion has "Fabric" then exclude it
+                        return version.gameVersions.contains("Fabric")
+                            || (!displayName.toLowerCase(Locale.ENGLISH).contains("-fabric-")
+                            && !displayName.contains("(fabric)")
+                            && !displayName.contains("[fabric") && !fileName.contains("fabricmod"));
+                    }
+                }
+
+                return true;
+            });
+        }
+        return curseForgeFilesStream.collect(Collectors.toList());
     }
 
     protected void getFiles() {
@@ -301,9 +436,8 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
         filesDropdown.setVisible(true);
 
         Runnable r = () -> {
-            LoaderVersion loaderVersion = instanceOrServer.getLoaderVersion();
-
-            List<CurseForgeFile> projectFiles = CurseForgeApi.getFilesForProject(mod.id);
+            List<CurseForgeFile> projectFiles = requestedFile == null ? CurseForgeApi.getFilesForProject(mod.id)
+                : java.util.Collections.singletonList(requestedFile);
 
             if (projectFiles == null) {
                 DialogManager.okDialog().setParent(CurseForgeProjectFileSelectorDialog.this)
@@ -315,75 +449,7 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
                 return;
             }
 
-            Stream<CurseForgeFile> curseForgeFilesStream = projectFiles.stream()
-                .sorted(Comparator.comparingInt((CurseForgeFile file) -> file.id).reversed());
-
-            if (App.settings.addModRestriction == AddModRestriction.STRICT) {
-                curseForgeFilesStream = curseForgeFilesStream.filter(
-                    file -> mod.getRootCategoryId() == Constants.CURSEFORGE_RESOURCE_PACKS_SECTION_ID
-                        || mod.getRootCategoryId() == Constants.CURSEFORGE_PLUGINS_SECTION_ID
-                        || file.gameVersions.contains(instanceOrServer.getMinecraftVersion()));
-            } else if (App.settings.addModRestriction == AddModRestriction.LAX) {
-                try {
-                    List<String> minecraftVersionsToSearch = MinecraftManager
-                        .getMajorMinecraftVersions(instanceOrServer.getMinecraftVersion()).stream().map(mv -> mv.id)
-                        .collect(Collectors.toList());
-
-                    curseForgeFilesStream = curseForgeFilesStream
-                        .filter(v -> v.gameVersions.stream()
-                            .anyMatch(minecraftVersionsToSearch::contains));
-                } catch (InvalidMinecraftVersion e) {
-                    LogManager.logStackTrace(e);
-                }
-            }
-
-            List<String> neoForgeForgeCompatabilityVersions = ConfigManager
-                .getConfigItem("loaders.neoforge.forgeCompatibleMinecraftVersions", new ArrayList<>());
-            boolean hasNeoForgeVersion = projectFiles.stream()
-                .anyMatch(v -> v.gameVersions.contains("NeoForge")
-                    || (neoForgeForgeCompatabilityVersions.contains(instanceOrServer.getMinecraftVersion())
-                    && v.gameVersions.contains("Forge")));
-            boolean hasForgeVersion = projectFiles.stream().anyMatch(v -> v.gameVersions.contains("Forge"));
-
-            // filter out files not for our loader (if browsing mods)
-            if (mod.getRootCategoryId() == Constants.CURSEFORGE_MODS_SECTION_ID) {
-                curseForgeFilesStream = curseForgeFilesStream.filter(cf -> {
-                    if (cf.gameVersions.contains("Fabric") && loaderVersion != null
-                        && (loaderVersion.isFabric() || loaderVersion.isLegacyFabric()
-                        || loaderVersion.isQuilt()
-                        || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
-                        && instanceOrServer.getLoaderVersion().isForge() && !hasForgeVersion)
-                        || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
-                        && instanceOrServer.getLoaderVersion().isNeoForge()
-                        && !hasNeoForgeVersion))) {
-                        return true;
-                    }
-
-                    if (cf.gameVersions.contains("NeoForge") && loaderVersion != null
-                        && loaderVersion.isNeoForge()) {
-                        return true;
-                    }
-
-                    if (cf.gameVersions.contains("Forge") && loaderVersion != null
-                        && (loaderVersion.isForge()
-                        || (loaderVersion.isNeoForge()
-                        && neoForgeForgeCompatabilityVersions
-                        .contains(instanceOrServer.getMinecraftVersion())))) {
-                        return true;
-                    }
-
-                    if (cf.gameVersions.contains("Quilt") && loaderVersion != null
-                        && loaderVersion.isQuilt()) {
-                        return true;
-                    }
-
-                    // if there's no loaders, assume the mod is untagged so we should show it
-                    return !cf.gameVersions.contains("Fabric") && !cf.gameVersions.contains("NeoForge")
-                        && !cf.gameVersions.contains("Forge") && !cf.gameVersions.contains("Quilt");
-                });
-            }
-
-            files.addAll(curseForgeFilesStream.collect(Collectors.toList()));
+            files.addAll(compatibleFiles(instanceOrServer, mod, projectFiles));
 
             // ensures that font width is taken into account
             for (CurseForgeFile file : files) {
@@ -393,33 +459,7 @@ public class CurseForgeProjectFileSelectorDialog extends JDialog {
 
             filesDropdown.removeAllItems();
 
-            // try to filter out non compatible mods (Forge on Fabric and vice versa) if no
-            // loader gameVersions are set
-            if (App.settings.addModRestriction == AddModRestriction.NONE) {
-                files.forEach(version -> filesDropdown.addItem(version));
-            } else {
-                files.stream().filter(version -> {
-                    if (!version.gameVersions.contains("Forge") && !version.gameVersions.contains("Fabric")) {
-                        String fileName = version.fileName.toLowerCase(Locale.ENGLISH);
-                        String displayName = version.displayName.toLowerCase(Locale.ENGLISH);
-
-                        if (loaderVersion != null && loaderVersion.isFabric()) {
-                            return !displayName.contains("-forge-") && !displayName.contains("(forge)")
-                                && !displayName.contains("[forge") && !fileName.contains("forgemod");
-                        }
-
-                        if (loaderVersion != null && !loaderVersion.isFabric()) {
-                            // if it's Forge, and the gameVersion has "Fabric" then exclude it
-                            return version.gameVersions.contains("Fabric")
-                                || (!displayName.toLowerCase(Locale.ENGLISH).contains("-fabric-")
-                                && !displayName.contains("(fabric)")
-                                && !displayName.contains("[fabric") && !fileName.contains("fabricmod"));
-                        }
-                    }
-
-                    return true;
-                }).forEach(version -> filesDropdown.addItem(version));
-            }
+            files.forEach(filesDropdown::addItem);
 
             if (filesDropdown.getItemCount() == 0) {
                 DialogManager.okDialog().setParent(CurseForgeProjectFileSelectorDialog.this)

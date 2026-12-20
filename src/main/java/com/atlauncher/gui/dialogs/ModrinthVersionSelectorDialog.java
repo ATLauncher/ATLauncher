@@ -42,9 +42,7 @@ import org.mini2Dx.gettext.GetText;
 import com.atlauncher.App;
 import com.atlauncher.constants.Constants;
 import com.atlauncher.data.AddModRestriction;
-import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
-import com.atlauncher.data.Server;
 import com.atlauncher.data.minecraft.loaders.LoaderVersion;
 import com.atlauncher.data.modrinth.ModrinthDependency;
 import com.atlauncher.data.modrinth.ModrinthDependencyType;
@@ -78,6 +76,16 @@ public class ModrinthVersionSelectorDialog extends JDialog {
     private final JPanel dependenciesPanel = new JPanel(new FlowLayout());
     private JScrollPane scrollPane;
     private JButton addButton;
+    private boolean reviewingReplacement;
+    private boolean confirmed;
+
+    public boolean confirmReplacement() {
+        reviewingReplacement = true;
+        addButton.setText(GetText.tr("Continue"));
+        setVisible(true);
+        return confirmed;
+    }
+
     private JButton viewModButton;
     private JButton viewFileButton;
     private JLabel versionsLabel;
@@ -235,55 +243,7 @@ public class ModrinthVersionSelectorDialog extends JDialog {
         // this file has dependencies
         if (!dependencies.isEmpty()) {
             // check to see which required ones we don't already have
-            List<ModrinthDependency> dependenciesNeeded = dependencies.stream()
-                .filter(dependency -> dependency.dependencyType == ModrinthDependencyType.REQUIRED)
-                .filter(dependency -> {
-                    if (!dependency.projectId.equals(Constants.MODRINTH_FABRIC_MOD_ID)) {
-                        return true;
-                    }
-
-                    // We shouldn't install Fabric API when using Sinytra Connector
-                    return instanceOrServer instanceof Server
-                        || !((Instance) instanceOrServer).isForgeLikeAndHasInstalledSinytraConnector();
-                })
-                .filter(dependency -> instanceOrServer.getMods().stream()
-                    .noneMatch(installedMod -> {
-                        // don't show Modrinth dependency when grabbed from CurseForge
-                        if (dependency.projectId.equals(Constants.MODRINTH_FABRIC_MOD_ID)
-                            && installedMod.isFromCurseForge()
-                            && installedMod
-                            .getCurseForgeFileId() == Constants.CURSEFORGE_FABRIC_MOD_ID) {
-                            return true;
-                        }
-
-                        // don't show Modrinth dependency when grabbed from CurseForge
-                        if (dependency.projectId.equals(Constants.MODRINTH_LEGACY_FABRIC_MOD_ID)
-                            && installedMod.isFromCurseForge()
-                            && installedMod
-                            .getCurseForgeFileId() == Constants.CURSEFORGE_LEGACY_FABRIC_MOD_ID) {
-                            return true;
-                        }
-
-                        // don't show Fabric dependency when QSL is installed
-                        if (dependency.projectId.equals(Constants.MODRINTH_FABRIC_MOD_ID)
-                            && installedMod.isFromModrinth()
-                            && installedMod.modrinthProject.id
-                            .equals(Constants.MODRINTH_QSL_MOD_ID)) {
-                            return true;
-                        }
-
-                        // don't show Modrinth dependency when grabbed from CurseForge
-                        if (dependency.projectId.equals(Constants.MODRINTH_FORGIFIED_FABRIC_API_MOD_ID)
-                            && installedMod.isFromCurseForge()
-                            && installedMod
-                            .getCurseForgeFileId() == Constants.CURSEFORGE_FORGIFIED_FABRIC_API_MOD_ID) {
-                            return true;
-                        }
-
-                        return installedMod.isFromModrinth()
-                            && installedMod.modrinthProject.id.equals(dependency.projectId);
-                    }))
-                .collect(Collectors.toList());
+            List<ModrinthDependency> dependenciesNeeded = missingDependencies(instanceOrServer, selectedFile);
 
             if (!dependenciesNeeded.isEmpty()) {
                 dependenciesPanel.removeAll();
@@ -396,6 +356,11 @@ public class ModrinthVersionSelectorDialog extends JDialog {
         bottom.setLayout(new FlowLayout());
 
         addButton.addActionListener(e -> {
+            if (reviewingReplacement) {
+                confirmed = true;
+                dispose();
+                return;
+            }
             ModrinthVersion version = (ModrinthVersion) versionsDropdown.getSelectedItem();
             ModrinthFile file = filesDropdown.getSelectedItem() == null ? null
                 : ((ComboItem<ModrinthFile>) filesDropdown.getSelectedItem()).getValue();
@@ -469,6 +434,148 @@ public class ModrinthVersionSelectorDialog extends JDialog {
         add(bottom, BorderLayout.SOUTH);
     }
 
+    public static List<ModrinthDependency> missingDependencies(ModManagement instanceOrServer, ModrinthVersion selectedFile) {
+        if (selectedFile.dependencies == null) {
+            return java.util.Collections.emptyList();
+        }
+        return selectedFile.dependencies.stream().filter(d -> d.projectId != null)
+                .filter(dependency -> dependency.dependencyType == ModrinthDependencyType.REQUIRED)
+                .filter(dependency -> {
+                    if (!dependency.projectId.equals(Constants.MODRINTH_FABRIC_MOD_ID)) {
+                        return true;
+                    }
+
+                    // We shouldn't install Fabric API when using Sinytra Connector
+                    return !instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector();
+                })
+                .filter(dependency -> instanceOrServer.getMods().stream()
+                    .noneMatch(installedMod -> {
+                        // don't show Modrinth dependency when grabbed from CurseForge
+                        if (dependency.projectId.equals(Constants.MODRINTH_FABRIC_MOD_ID)
+                            && installedMod.isFromCurseForge()
+                            && installedMod
+                            .getCurseForgeModId() == Constants.CURSEFORGE_FABRIC_MOD_ID) {
+                            return true;
+                        }
+
+                        // don't show Modrinth dependency when grabbed from CurseForge
+                        if (dependency.projectId.equals(Constants.MODRINTH_LEGACY_FABRIC_MOD_ID)
+                            && installedMod.isFromCurseForge()
+                            && installedMod
+                            .getCurseForgeModId() == Constants.CURSEFORGE_LEGACY_FABRIC_MOD_ID) {
+                            return true;
+                        }
+
+                        // don't show Fabric dependency when QSL is installed
+                        if (dependency.projectId.equals(Constants.MODRINTH_FABRIC_MOD_ID)
+                            && installedMod.isFromModrinth()
+                            && installedMod.modrinthProject.id
+                            .equals(Constants.MODRINTH_QSL_MOD_ID)) {
+                            return true;
+                        }
+
+                        // don't show Modrinth dependency when grabbed from CurseForge
+                        if (dependency.projectId.equals(Constants.MODRINTH_FORGIFIED_FABRIC_API_MOD_ID)
+                            && installedMod.isFromCurseForge()
+                            && installedMod
+                            .getCurseForgeModId() == Constants.CURSEFORGE_FORGIFIED_FABRIC_API_MOD_ID) {
+                            return true;
+                        }
+
+                        return installedMod.isFromModrinth()
+                            && installedMod.modrinthProject.id.equals(dependency.projectId);
+                    }))
+                .collect(Collectors.toList());
+    }
+
+    public static List<ModrinthVersion> compatibleFiles(ModManagement instanceOrServer,
+        ModrinthProject project, List<ModrinthVersion> versionsData, com.atlauncher.data.Type installType) {
+        return compatibleFiles(instanceOrServer, project, versionsData, installType, App.settings.addModRestriction);
+    }
+
+    public static List<ModrinthVersion> compatibleFiles(ModManagement instanceOrServer,
+        ModrinthProject project, List<ModrinthVersion> versionsData, com.atlauncher.data.Type installType,
+        AddModRestriction restriction) {
+        Stream<ModrinthVersion> modrinthVersionsStream = versionsData.stream()
+            .sorted(Comparator.comparing((ModrinthVersion version) -> version.datePublished).reversed());
+
+        LoaderVersion loaderVersion = instanceOrServer.getLoaderVersion();
+        String minecraftVersion = instanceOrServer.getMinecraftVersion();
+
+        if (restriction != AddModRestriction.NONE && loaderVersion != null
+            && project.projectType == ModrinthProjectType.MOD
+            && installType != com.atlauncher.data.Type.datapack) {
+            List<String> neoForgeForgeCompatabilityVersions = ConfigManager
+                .getConfigItem("loaders.neoforge.forgeCompatibleMinecraftVersions", new ArrayList<>());
+            boolean hasNeoForgeVersion = versionsData.stream()
+                .anyMatch(v -> v.loaders.contains("neoforge")
+                    || (neoForgeForgeCompatabilityVersions.contains(minecraftVersion)
+                    && v.loaders.contains("forge")));
+            boolean hasForgeVersion = versionsData.stream().anyMatch(v -> v.loaders.contains("forge"));
+            modrinthVersionsStream = modrinthVersionsStream.filter(v -> {
+                if (v.loaders.contains("fabric")
+                    && (loaderVersion.isFabric()
+                    || loaderVersion.isLegacyFabric()
+                    || loaderVersion.isQuilt()
+                    || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
+                    && loaderVersion.isForge() && !hasForgeVersion)
+                    || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
+                    && loaderVersion.isNeoForge() && !hasNeoForgeVersion))) {
+                    return true;
+                }
+
+                if (v.loaders.contains("legacy-fabric") && loaderVersion.isLegacyFabric()) {
+                    return true;
+                }
+
+                if (v.loaders.contains("neoforge") && loaderVersion.isNeoForge()) {
+                    return true;
+                }
+
+                if ((v.loaders.contains("paper") || v.loaders.contains("bukkit") || v.loaders.contains("spigot"))
+                    && loaderVersion.isPaper()) {
+                    return true;
+                }
+
+                if ((v.loaders.contains("purpur") || v.loaders.contains("paper") || v.loaders.contains("bukkit")
+                    || v.loaders.contains("spigot"))
+                    && loaderVersion.isPurpur()) {
+                    return true;
+                }
+
+                if (v.loaders.contains("forge") && (loaderVersion.isForge()
+                    || (loaderVersion.isNeoForge()
+                    && neoForgeForgeCompatabilityVersions.contains(minecraftVersion)))) {
+                    return true;
+                }
+
+                return v.loaders.contains("quilt") && loaderVersion.isQuilt();
+            });
+        }
+
+        if (installType == com.atlauncher.data.Type.datapack) {
+            modrinthVersionsStream = modrinthVersionsStream
+                .filter(v -> v.loaders != null && v.loaders.contains("datapack"));
+        }
+
+        if (restriction == AddModRestriction.STRICT) {
+            modrinthVersionsStream = modrinthVersionsStream.filter(v -> v.gameVersions.contains(minecraftVersion));
+        } else if (restriction == AddModRestriction.LAX) {
+            try {
+                List<String> minecraftVersionsToSearch = MinecraftManager
+                    .getMajorMinecraftVersions(minecraftVersion).stream().map(mv -> mv.id)
+                    .collect(Collectors.toList());
+
+                modrinthVersionsStream = modrinthVersionsStream.filter(
+                    v -> v.gameVersions.stream().anyMatch(minecraftVersionsToSearch::contains));
+            } catch (InvalidMinecraftVersion e) {
+                LogManager.logStackTrace(e);
+            }
+        }
+
+        return modrinthVersionsStream.collect(Collectors.toList());
+    }
+
     protected void getFiles() {
         versionsLabel.setVisible(true);
         versionsDropdown.setVisible(true);
@@ -485,84 +592,7 @@ public class ModrinthVersionSelectorDialog extends JDialog {
                 return;
             }
 
-            Stream<ModrinthVersion> modrinthVersionsStream = this.versionsData.stream()
-                .sorted(Comparator.comparing((ModrinthVersion version) -> version.datePublished).reversed());
-
-            LoaderVersion loaderVersion = instanceOrServer.getLoaderVersion();
-            String minecraftVersion = instanceOrServer.getMinecraftVersion();
-
-            if (App.settings.addModRestriction != AddModRestriction.NONE && loaderVersion != null
-                && project.projectType == ModrinthProjectType.MOD
-                && this.installType != com.atlauncher.data.Type.datapack) {
-                List<String> neoForgeForgeCompatabilityVersions = ConfigManager
-                    .getConfigItem("loaders.neoforge.forgeCompatibleMinecraftVersions", new ArrayList<>());
-                boolean hasNeoForgeVersion = this.versionsData.stream()
-                    .anyMatch(v -> v.loaders.contains("neoforge")
-                        || (neoForgeForgeCompatabilityVersions.contains(minecraftVersion)
-                        && v.loaders.contains("forge")));
-                boolean hasForgeVersion = this.versionsData.stream().anyMatch(v -> v.loaders.contains("forge"));
-                modrinthVersionsStream = modrinthVersionsStream.filter(v -> {
-                    if (v.loaders.contains("fabric")
-                        && (loaderVersion.isFabric()
-                        || loaderVersion.isLegacyFabric()
-                        || loaderVersion.isQuilt()
-                        || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
-                        && loaderVersion.isForge() && !hasForgeVersion)
-                        || (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()
-                        && loaderVersion.isNeoForge() && !hasNeoForgeVersion))) {
-                        return true;
-                    }
-
-                    if (v.loaders.contains("legacy-fabric") && loaderVersion.isLegacyFabric()) {
-                        return true;
-                    }
-
-                    if (v.loaders.contains("neoforge") && loaderVersion.isNeoForge()) {
-                        return true;
-                    }
-
-                    if ((v.loaders.contains("paper") || v.loaders.contains("bukkit") || v.loaders.contains("spigot"))
-                        && loaderVersion.isPaper()) {
-                        return true;
-                    }
-
-                    if ((v.loaders.contains("purpur") || v.loaders.contains("paper") || v.loaders.contains("bukkit")
-                        || v.loaders.contains("spigot"))
-                        && loaderVersion.isPurpur()) {
-                        return true;
-                    }
-
-                    if (v.loaders.contains("forge") && (loaderVersion.isForge()
-                        || (loaderVersion.isNeoForge()
-                        && neoForgeForgeCompatabilityVersions.contains(minecraftVersion)))) {
-                        return true;
-                    }
-
-                    return v.loaders.contains("quilt") && loaderVersion.isQuilt();
-                });
-            }
-
-            if (this.installType == com.atlauncher.data.Type.datapack) {
-                modrinthVersionsStream = modrinthVersionsStream
-                    .filter(v -> v.loaders != null && v.loaders.contains("datapack"));
-            }
-
-            if (App.settings.addModRestriction == AddModRestriction.STRICT) {
-                modrinthVersionsStream = modrinthVersionsStream.filter(v -> v.gameVersions.contains(minecraftVersion));
-            } else if (App.settings.addModRestriction == AddModRestriction.LAX) {
-                try {
-                    List<String> minecraftVersionsToSearch = MinecraftManager
-                        .getMajorMinecraftVersions(minecraftVersion).stream().map(mv -> mv.id)
-                        .collect(Collectors.toList());
-
-                    modrinthVersionsStream = modrinthVersionsStream.filter(
-                        v -> v.gameVersions.stream().anyMatch(minecraftVersionsToSearch::contains));
-                } catch (InvalidMinecraftVersion e) {
-                    LogManager.logStackTrace(e);
-                }
-            }
-
-            versions.addAll(modrinthVersionsStream.collect(Collectors.toList()));
+            versions.addAll(compatibleFiles(instanceOrServer, project, versionsData, installType));
 
             // ensures that font width is taken into account
             for (ModrinthVersion version : versions) {

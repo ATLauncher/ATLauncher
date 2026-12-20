@@ -58,7 +58,7 @@ public final class InstanceActions {
         UUID id = instance.getUUID();
         EditDialog editor = EditDialog.find(instance);
         if (MinecraftLaunchManager.isActive(id) || isBusy(instance)
-            || (editor != null && editor.hasOpenDialog())) {
+            || (editor != null && (editor.hasOpenDialog() || editor.installs.active()))) {
             App.TOASTER.pop(GetText.tr("This instance is in use or has changed. Please try again later."));
             return;
         }

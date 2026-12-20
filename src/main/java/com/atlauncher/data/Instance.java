@@ -136,6 +136,7 @@ import com.atlauncher.graphql.type.PackLogAction;
 import com.atlauncher.gui.dialogs.InstanceInstallerDialog;
 import com.atlauncher.gui.dialogs.ProgressDialog;
 import com.atlauncher.gui.dialogs.RenameInstanceDialog;
+import com.atlauncher.interfaces.NetworkProgressable;
 import com.atlauncher.managers.AccountManager;
 import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.CurseForgeUpdateManager;
@@ -3404,7 +3405,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
     }
 
     @Override
-    public void addFileFromCurseForge(CurseForgeProject mod, CurseForgeFile file, ProgressDialog<Void> dialog) {
+    public void addFileFromCurseForge(CurseForgeProject mod, CurseForgeFile file, NetworkProgressable dialog) {
         Path downloadLocation = FileSystem.DOWNLOADS.resolve(file.fileName);
         Path finalLocation = mod.getInstanceDirectoryPath(this.getRoot()).resolve(file.fileName);
 
@@ -3644,7 +3645,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
     @Override
     public void addFileFromModrinth(ModrinthProject mod, ModrinthVersion version, ModrinthFile file,
         Type installType, ModrinthDownloadMetadata.Reason downloadReason, String dependentVersionId,
-        ProgressDialog<Void> dialog) {
+        NetworkProgressable dialog) {
         ModrinthFile fileToDownload = Optional.ofNullable(file).orElse(version.getPrimaryFile());
         Type modType = getTypeFromModrinthMod(mod, version, installType);
 

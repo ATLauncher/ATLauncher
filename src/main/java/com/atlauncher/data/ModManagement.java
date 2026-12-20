@@ -31,7 +31,7 @@ import com.atlauncher.data.modrinth.ModrinthDownloadMetadata;
 import com.atlauncher.data.modrinth.ModrinthFile;
 import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthVersion;
-import com.atlauncher.gui.dialogs.ProgressDialog;
+import com.atlauncher.interfaces.NetworkProgressable;
 import com.atlauncher.network.Download;
 
 import okhttp3.OkHttpClient;
@@ -62,22 +62,22 @@ public interface ModManagement {
 
     public abstract void removeMod(DisableableMod mod);
 
-    public abstract void addFileFromCurseForge(CurseForgeProject mod, CurseForgeFile file, ProgressDialog<Void> dialog);
+    public abstract void addFileFromCurseForge(CurseForgeProject mod, CurseForgeFile file, NetworkProgressable dialog);
 
     public default void addFileFromModrinth(ModrinthProject project, ModrinthVersion version, ModrinthFile file,
-            Type installType, ProgressDialog<Void> dialog) {
+            Type installType, NetworkProgressable dialog) {
         addFileFromModrinth(project, version, file, installType, ModrinthDownloadMetadata.Reason.STANDALONE, null,
             dialog);
     }
 
     public default void addFileFromModrinth(ModrinthProject project, ModrinthVersion version, ModrinthFile file,
-            Type installType, ModrinthDownloadMetadata.Reason downloadReason, ProgressDialog<Void> dialog) {
+            Type installType, ModrinthDownloadMetadata.Reason downloadReason, NetworkProgressable dialog) {
         addFileFromModrinth(project, version, file, installType, downloadReason, null, dialog);
     }
 
     public abstract void addFileFromModrinth(ModrinthProject project, ModrinthVersion version, ModrinthFile file,
             Type installType, ModrinthDownloadMetadata.Reason downloadReason, String dependentVersionId,
-            ProgressDialog<Void> dialog);
+            NetworkProgressable dialog);
 
     public abstract void scanMissingMods(Window parent);
 

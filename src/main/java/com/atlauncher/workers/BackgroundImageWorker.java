@@ -58,6 +58,9 @@ public class BackgroundImageWorker extends SwingWorker<ImageIcon, Object> {
 
     @Override
     protected void done() {
+        if (isCancelled()) {
+            return;
+        }
         try {
             ImageIcon icon = get();
             if (icon != null) {

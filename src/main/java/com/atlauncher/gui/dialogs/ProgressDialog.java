@@ -233,6 +233,7 @@ public class ProgressDialog<T> extends JDialog implements NetworkProgressable {
         subProgressBar.setValue((int) Math.round(percent * 100.0));
     }
 
+    @Override
     public void setIndeterminate() {
         if (subProgressBar.isStringPainted()) {
             subProgressBar.setStringPainted(false);

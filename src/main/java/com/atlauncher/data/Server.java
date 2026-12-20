@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
@@ -77,6 +78,7 @@ import com.atlauncher.data.modrinth.pack.ModrinthModpackManifest;
 import com.atlauncher.exceptions.InvalidMinecraftVersion;
 import com.atlauncher.exceptions.InvalidPack;
 import com.atlauncher.gui.dialogs.ProgressDialog;
+import com.atlauncher.interfaces.NetworkProgressable;
 import com.atlauncher.managers.DialogManager;
 import com.atlauncher.managers.LogManager;
 import com.atlauncher.managers.MinecraftManager;
@@ -112,6 +114,10 @@ public class Server implements ModManagement {
     public String version;
     public String hash;
     public boolean isPatchedForLog4Shell = false;
+
+    public int numLaunches;
+    public Instant lastLaunched = Instant.EPOCH;
+    public Instant createdAt = Instant.EPOCH;
 
     public String notes = "";
     public boolean wrapNotes = true;
@@ -387,6 +393,9 @@ public class Server implements ModManagement {
             processBuilder.directory(getRoot().toFile());
             processBuilder.command(arguments);
             processBuilder.start();
+            numLaunches++;
+            lastLaunched = Instant.now();
+            save();
 
             if (!close) {
                 LogManager.info(
@@ -853,7 +862,7 @@ public class Server implements ModManagement {
     }
 
     @Override
-    public void addFileFromCurseForge(CurseForgeProject mod, CurseForgeFile file, ProgressDialog<Void> dialog) {
+    public void addFileFromCurseForge(CurseForgeProject mod, CurseForgeFile file, NetworkProgressable dialog) {
         Path downloadLocation = FileSystem.DOWNLOADS.resolve(file.fileName);
         Path finalLocation = mod.getInstanceDirectoryPath(this.getRoot()).resolve(file.fileName);
 
@@ -1068,7 +1077,7 @@ public class Server implements ModManagement {
     @Override
     public void addFileFromModrinth(ModrinthProject project, ModrinthVersion version, ModrinthFile file,
         Type installType, ModrinthDownloadMetadata.Reason downloadReason, String dependentVersionId,
-        ProgressDialog<Void> dialog) {
+        NetworkProgressable dialog) {
         ModrinthFile fileToDownload = Optional.ofNullable(file).orElse(version.getPrimaryFile());
         Type modType = getTypeFromModrinthMod(project, version, installType);
 

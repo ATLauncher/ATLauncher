@@ -25,6 +25,8 @@ import java.awt.Window;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 
 import javax.swing.BorderFactory;
@@ -32,6 +34,7 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
@@ -60,6 +63,8 @@ import com.gitlab.doomsdayrs.lib.rxswing.schedulers.SwingSchedulers;
 import io.reactivex.rxjava3.disposables.CompositeDisposable;
 
 public class EditDialog extends JFrame implements MinecraftLaunchListener {
+    final ContentInstallQueue installs = new ContentInstallQueue(this);
+    private final JLabel installStatus = new JLabel();
     private ModManagement instanceOrServer;
     private final UUID id;
     private final CompositeDisposable subscriptions = new CompositeDisposable();
@@ -131,7 +136,7 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
         setLayout(new BorderLayout());
         setResizable(true);
         setMinimumSize(new Dimension(950, 600));
-        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent arg0) {
@@ -154,6 +159,7 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
                 updateUIState();
             }));
         } else {
+            add(installStatus, BorderLayout.SOUTH);
             subscriptions.add(ServerManager.getServersObservable()
                 .map(servers -> servers.stream().filter(server -> server.getRoot().equals(instanceOrServer.getRoot()))
                     .findFirst())
@@ -190,14 +196,16 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
         notesSection = new NotesSection(this, this.instanceOrServer);
 
         tabbedPane.setFont(App.THEME.getNormalFont().deriveFont(14.0F));
-        tabbedPane.addTab(GetText.tr("Information"), new InformationSection(this, instanceOrServer));
-        tabbedPane.addTab(instanceOrServer.supportsPlugins() ? GetText.tr("Plugins") : GetText.tr("Mods"),
-            modsSection);
-        tabbedPane.addTab(GetText.tr("Data Packs"), dataPacksSection);
+        Map<SectionPanel, String> contentTabs = new LinkedHashMap<>();
+        contentTabs.put(modsSection, instanceOrServer.supportsPlugins() ? GetText.tr("Plugins") : GetText.tr("Mods"));
+        contentTabs.put(dataPacksSection, GetText.tr("Data Packs"));
         if (instanceOrServer instanceof Instance) {
-            tabbedPane.addTab(GetText.tr("Resource Packs"), resourcePacksSection);
-            tabbedPane.addTab(GetText.tr("Shader Packs"), shaderPacksSection);
+            contentTabs.put(resourcePacksSection, GetText.tr("Resource Packs"));
+            contentTabs.put(shaderPacksSection, GetText.tr("Shader Packs"));
         }
+
+        tabbedPane.addTab(GetText.tr("Information"), new InformationSection(this, instanceOrServer, contentTabs));
+        contentTabs.forEach((section, title) -> tabbedPane.addTab(title, section));
         tabbedPane.addTab(GetText.tr("Logs"), new LogsSection(this, instanceOrServer));
         tabbedPane.addTab(GetText.tr("Notes"), notesSection);
         if (instanceOrServer instanceof Instance) {
@@ -230,7 +238,28 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
         notesSection.saveIfChanged();
     }
 
+    public static boolean isInstallingContent(ModManagement target) {
+        EditDialog editor = find(target);
+        return editor != null && editor.installs.active();
+    }
+
+    boolean canInstall() {
+        return isDisplayable() && isEnabled() && (id == null || (!MinecraftLaunchManager.isActive(id)
+            && !InstanceActions.isBusy((Instance) instanceOrServer)));
+    }
+
+    void installStateChanged() {
+        installStatus.putClientProperty("html.disable", true);
+        installStatus.setText(installs.status());
+        installStatus.setToolTipText(installs.status());
+        updateUIState();
+    }
+
     private void close() {
+        if (installs.active()) {
+            App.TOASTER.pop(GetText.tr("Please wait for the installation queue to finish."));
+            return;
+        }
         saveNotes();
         dispose();
     }
@@ -287,12 +316,12 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
         }
     }
 
-    void selectModsSection() {
-        tabbedPane.setSelectedComponent(modsSection);
+    void selectContentSection(SectionPanel section) {
+        tabbedPane.setSelectedComponent(section);
     }
 
     void reinstallAllMods() {
-        selectModsSection();
+        selectContentSection(modsSection);
         modsSection.reinstallAllMods();
     }
 
@@ -358,6 +387,7 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
             close();
         });
 
+        bottomActionsPanel.add(installStatus);
         bottomActionsPanel.add(Box.createHorizontalGlue());
         bottomActionsPanel.add(endProcessButton);
         bottomActionsPanel.add(Box.createHorizontalStrut(5));
@@ -373,17 +403,18 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
     private void updateUIState() {
         boolean isLaunchingOrLaunched = id != null && MinecraftLaunchManager.isActive(id);
         for (int i = 0; i < tabbedPane.getTabCount(); i++) {
-            ((SectionPanel) tabbedPane.getComponentAt(i)).setGameActive(isLaunchingOrLaunched);
+            ((SectionPanel) tabbedPane.getComponentAt(i)).setGameActive(isLaunchingOrLaunched || installs.active());
         }
 
         endProcessButton.setVisible(id != null && MinecraftLaunchManager.getProcess(id) != null);
 
-        boolean canPlay = !MinecraftLaunchManager.isGameRunning();
+        boolean canPlay = !MinecraftLaunchManager.isGameRunning() && !installs.active();
         playButton.setEnabled(canPlay);
-        playButton.setToolTipText(canPlay ? null : GetText.tr("Minecraft is already running"));
+        String reason = installs.active() ? installs.status() : GetText.tr("Minecraft is already running");
+        playButton.setToolTipText(canPlay ? null : reason);
 
         playOfflineButton.setEnabled(canPlay);
-        playOfflineButton.setToolTipText(canPlay ? null : GetText.tr("Minecraft is already running"));
+        playOfflineButton.setToolTipText(canPlay ? null : reason);
     }
 
     boolean hasUpdate() {
@@ -394,7 +425,7 @@ public class EditDialog extends JFrame implements MinecraftLaunchListener {
         // Let the window paint first. Each tab owns its worker, so entering it mid-scan
         // reuses the same work and another tab never has to wait for the mods directory.
         SwingUtilities.invokeLater(() -> {
-            if (!isDisplayable() || !isEnabled()) {
+            if (!isDisplayable() || !isEnabled() || installs.active()) {
                 return;
             }
             for (int i = 0; i < tabbedPane.getTabCount(); i++) {

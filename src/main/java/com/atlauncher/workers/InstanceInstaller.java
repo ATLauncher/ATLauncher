@@ -2589,6 +2589,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         Server server = new Server();
 
         server.ROOT = this.root;
+        server.createdAt = Instant.now();
         server.name = this.name;
         server.pack = this.pack.name;
         server.packId = this.pack.id;

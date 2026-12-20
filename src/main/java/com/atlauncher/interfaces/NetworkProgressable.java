@@ -18,6 +18,8 @@
 package com.atlauncher.interfaces;
 
 public interface NetworkProgressable {
+    default void setIndeterminate() {}
+
     void setTotalBytes(long bytes);
 
     void addDownloadedBytes(long bytes);

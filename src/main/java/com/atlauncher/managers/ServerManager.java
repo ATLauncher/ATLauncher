@@ -17,10 +17,13 @@
  */
 package com.atlauncher.managers;
 
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -84,6 +87,14 @@ public class ServerManager {
                 continue;
             }
 
+            // Older server.json files have no installation timestamp.
+            if (server.createdAt == null || Instant.EPOCH.equals(server.createdAt)) {
+                try {
+                    server.createdAt = Files.readAttributes(serverDir, BasicFileAttributes.class).creationTime().toInstant();
+                } catch (IOException | SecurityException e) {
+                    LogManager.debug("Could not read creation time for " + serverDir);
+                }
+            }
             servers.add(server);
         }
 

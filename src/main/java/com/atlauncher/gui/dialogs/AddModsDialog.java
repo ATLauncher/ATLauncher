@@ -22,10 +22,8 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.Window;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -33,33 +31,27 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
-import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
-import javax.swing.event.HyperlinkEvent;
 
 import org.mini2Dx.gettext.GetText;
 
 import com.atlauncher.App;
 import com.atlauncher.builders.HTMLBuilder;
 import com.atlauncher.constants.Constants;
-import com.atlauncher.data.AddModRestriction;
 import com.atlauncher.data.DisableableMod;
 import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
 import com.atlauncher.data.ModPlatform;
-import com.atlauncher.data.curseforge.CurseForgeCategoryForGame;
 import com.atlauncher.data.curseforge.CurseForgeProject;
 import com.atlauncher.data.minecraft.loaders.LoaderVersion;
-import com.atlauncher.data.modrinth.ModrinthCategory;
 import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthSearchHit;
 import com.atlauncher.data.modrinth.ModrinthSearchResult;
-import com.atlauncher.exceptions.InvalidMinecraftVersion;
 import com.atlauncher.gui.card.CurseForgeProjectCard;
 import com.atlauncher.gui.card.ModrinthSearchHitCard;
 import com.atlauncher.gui.layouts.WrapLayout;
@@ -67,15 +59,11 @@ import com.atlauncher.gui.panels.LoadingPanel;
 import com.atlauncher.gui.panels.NoCurseModsPanel;
 import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.DialogManager;
-import com.atlauncher.managers.LogManager;
-import com.atlauncher.managers.MinecraftManager;
 import com.atlauncher.network.Analytics;
 import com.atlauncher.network.analytics.AnalyticsEvent;
 import com.atlauncher.utils.ComboItem;
 import com.atlauncher.utils.CurseForgeApi;
 import com.atlauncher.utils.ModrinthApi;
-import com.atlauncher.utils.OS;
-import com.atlauncher.utils.Utils;
 import com.formdev.flatlaf.icons.FlatSearchIcon;
 
 public final class AddModsDialog extends JDialog {
@@ -175,7 +163,7 @@ public final class AddModsDialog extends JDialog {
         if (ConfigManager.getConfigItem("platforms.modrinth.modsEnabled", true)) {
             hostComboBox.addItem(new ComboItem<>(ModPlatform.MODRINTH, "Modrinth"));
 
-            if (App.settings.defaultModPlatform == ModPlatform.MODRINTH) {
+            if (!"Worlds".equals(initialSection) && App.settings.defaultModPlatform == ModPlatform.MODRINTH) {
                 selectedHostIndex = hostComboBox.getItemCount() - 1;
                 platformMessage = ConfigManager.getConfigItem("platforms.modrinth.message", null);
             }
@@ -792,166 +780,14 @@ public final class AddModsDialog extends JDialog {
                 .map(ComboItem::getValue)
                 .orElse(selectedModPlatform == ModPlatform.CURSEFORGE ? "Relevancy" : "relevance");
 
+        ComboItem<String> category = (ComboItem<String>) categoriesComboBox.getSelectedItem();
+        String filter = category == null ? null : category.getValue();
         new Thread(() -> {
             if (selectedModPlatform == ModPlatform.CURSEFORGE) {
-                String versionToSearchFor = App.settings.addModRestriction == AddModRestriction.STRICT
-                        ? instanceOrServer.getMinecraftVersion()
-                        : null;
-
-                if (sectionValue.equals("Data Packs")) {
-                    setCurseForgeMods(CurseForgeApi.searchDataPacks(versionToSearchFor, query, page,
-                            sortValue,
-                            categoriesComboBox.getSelectedItem() == null ? null
-                                    : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                } else if (sectionValue.equals("Resource Packs")) {
-                    setCurseForgeMods(CurseForgeApi.searchResourcePacks(query, page,
-                            sortValue,
-                            categoriesComboBox.getSelectedItem() == null ? null
-                                    : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                } else if (sectionValue.equals("Shaders")) {
-                    setCurseForgeMods(CurseForgeApi.searchShaderPacks(query, page,
-                            sortValue,
-                            categoriesComboBox.getSelectedItem() == null ? null
-                                    : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                } else if (sectionValue.equals("Worlds")) {
-                    setCurseForgeMods(CurseForgeApi.searchWorlds(versionToSearchFor, query, page,
-                            sortValue,
-                            categoriesComboBox.getSelectedItem() == null ? null
-                                    : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                } else if (sectionValue.equals("Plugins")) {
-                    setCurseForgeMods(CurseForgeApi.searchPlugins(versionToSearchFor, query, page,
-                            sortValue,
-                            categoriesComboBox.getSelectedItem() == null ? null
-                                    : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                } else {
-                    if (instanceOrServer.getLoaderVersion().isFabric()
-                            || instanceOrServer.getLoaderVersion().isLegacyFabric()) {
-                        setCurseForgeMods(CurseForgeApi.searchModsForFabric(versionToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    } else if (instanceOrServer.getLoaderVersion().isQuilt()) {
-                        setCurseForgeMods(CurseForgeApi.searchModsForQuilt(versionToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    } else if (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()) {
-                        if (instanceOrServer.getLoaderVersion().isForge()) {
-                            setCurseForgeMods(CurseForgeApi.searchModsForForgeOrFabric(versionToSearchFor, query, page,
-                                    sortValue,
-                                    ((ComboItem<String>) categoriesComboBox.getSelectedItem()) == null ? null
-                                            : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                        } else {
-                            setCurseForgeMods(CurseForgeApi.searchModsForNeoForgeOrFabric(versionToSearchFor, query,
-                                    page,
-                                    sortValue,
-                                    ((ComboItem<String>) categoriesComboBox.getSelectedItem()) == null ? null
-                                            : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                        }
-                    } else if (instanceOrServer.getLoaderVersion().isForge()) {
-                        setCurseForgeMods(CurseForgeApi.searchModsForForge(versionToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    } else if (instanceOrServer.getLoaderVersion().isNeoForge()) {
-                        setCurseForgeMods(CurseForgeApi.searchModsForNeoForge(versionToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    } else {
-                        setCurseForgeMods(CurseForgeApi.searchMods(versionToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    }
-                }
-            } else if (selectedModPlatform == ModPlatform.MODRINTH) {
-                List<String> versionsToSearchFor = new ArrayList<>();
-
-                if (App.settings.addModRestriction == AddModRestriction.STRICT) {
-                    versionsToSearchFor.add(instanceOrServer.getMinecraftVersion());
-                } else if (App.settings.addModRestriction == AddModRestriction.LAX) {
-                    try {
-                        versionsToSearchFor.addAll(MinecraftManager
-                                .getMajorMinecraftVersions(instanceOrServer.getMinecraftVersion()).stream()
-                                .map(mv -> mv.id).collect(Collectors.toList()));
-                    } catch (InvalidMinecraftVersion e) {
-                        LogManager.logStackTrace(e);
-                        versionsToSearchFor = null;
-                    }
-                } else if (App.settings.addModRestriction == AddModRestriction.NONE) {
-                    versionsToSearchFor = null;
-                }
-
-                if (sectionValue.equals("Data Packs")) {
-                    setModrinthMods(ModrinthApi.searchDataPacks(versionsToSearchFor, query, page,
-                            sortValue,
-                            categoriesComboBox.getSelectedItem() == null ? null
-                                    : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                } else if (sectionValue.equals("Resource Packs")) {
-                    setModrinthMods(ModrinthApi.searchResourcePacks(versionsToSearchFor, query, page,
-                            sortValue,
-                            categoriesComboBox.getSelectedItem() == null ? null
-                                    : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                } else if (sectionValue.equals("Shaders")) {
-                    setModrinthMods(ModrinthApi.searchShaders(versionsToSearchFor, query, page,
-                            sortValue,
-                            categoriesComboBox.getSelectedItem() == null ? null
-                                    : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                } else if (sectionValue.equals("Plugins")) {
-                    if (instanceOrServer.getLoaderVersion().isPaper()) {
-                        setModrinthMods(ModrinthApi.searchPluginsForPaper(versionsToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    } else if (instanceOrServer.getLoaderVersion().isPurpur()) {
-                        setModrinthMods(ModrinthApi.searchPluginsForPurpur(versionsToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    }
-                } else {
-                    if (instanceOrServer.getLoaderVersion().isFabric()) {
-                        setModrinthMods(ModrinthApi.searchModsForFabric(versionsToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    } else if (instanceOrServer.getLoaderVersion().isLegacyFabric()) {
-                        setModrinthMods(ModrinthApi.searchModsForLegacyFabric(versionsToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    } else if (instanceOrServer.getLoaderVersion().isQuilt()) {
-                        setModrinthMods(ModrinthApi.searchModsForQuiltOrFabric(versionsToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    } else if (instanceOrServer.isForgeLikeAndHasInstalledSinytraConnector()) {
-                        if (instanceOrServer.getLoaderVersion().isForge()) {
-                            setModrinthMods(ModrinthApi.searchModsForForgeOrFabric(versionsToSearchFor, query, page,
-                                    sortValue,
-                                    ((ComboItem<String>) categoriesComboBox.getSelectedItem()) == null ? null
-                                            : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                        } else {
-                            setModrinthMods(ModrinthApi.searchModsForNeoForgeOrFabric(versionsToSearchFor, query, page,
-                                    sortValue,
-                                    ((ComboItem<String>) categoriesComboBox.getSelectedItem()) == null ? null
-                                            : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                        }
-                    } else if (instanceOrServer.getLoaderVersion().isForge()) {
-                        setModrinthMods(ModrinthApi.searchModsForForge(versionsToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    } else if (instanceOrServer.getLoaderVersion().isNeoForge()) {
-                        setModrinthMods(ModrinthApi.searchModsForNeoForge(versionsToSearchFor, query, page,
-                                sortValue,
-                                categoriesComboBox.getSelectedItem() == null ? null
-                                        : ((ComboItem<String>) categoriesComboBox.getSelectedItem()).getValue()));
-                    }
-                }
+                setCurseForgeMods(ContentSearch.curseForge(instanceOrServer, sectionValue, query, page, sortValue, filter));
+            } else {
+                setModrinthMods(ContentSearch.modrinth(instanceOrServer, sectionValue, query, page, sortValue, filter));
             }
-
             setLoading(false);
         }).start();
     }
@@ -1239,43 +1075,8 @@ public final class AddModsDialog extends JDialog {
         boolean isCurseForge = ((ComboItem<ModPlatform>) hostComboBox.getSelectedItem())
                 .getValue() == ModPlatform.CURSEFORGE;
 
-        if (isCurseForge) {
-            List<CurseForgeCategoryForGame> categories = new ArrayList<>();
-
-            if (((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue().equals("Data Packs")) {
-                categories.addAll(CurseForgeApi.getCategoriesForDataPacks());
-            } else if (((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue().equals("Resource Packs")) {
-                categories.addAll(CurseForgeApi.getCategoriesForResourcePacks());
-            } else if (((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue().equals("Shaders")) {
-                categories.addAll(CurseForgeApi.getCategoriesForShaderPacks());
-            } else if (((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue().equals("Worlds")) {
-                categories.addAll(CurseForgeApi.getCategoriesForWorlds());
-            } else if (((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue().equals("Plugins")) {
-                categories.addAll(CurseForgeApi.getCategoriesForPlugins());
-            } else {
-                categories.addAll(CurseForgeApi.getCategoriesForMods());
-            }
-
-            categories.forEach(
-                    c -> categoriesComboBox.addItem(new ComboItem<>(String.valueOf(c.id), c.name)));
-        } else {
-            List<ModrinthCategory> categories = new ArrayList<>();
-
-            if (((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue().equals("Data Packs")) {
-                categories.addAll(ModrinthApi.getCategoriesForDataPacks());
-            } else if (((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue().equals("Resource Packs")) {
-                categories.addAll(ModrinthApi.getCategoriesForResourcePacks());
-            } else if (((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue().equals("Shaders")) {
-                categories.addAll(ModrinthApi.getCategoriesForShaders());
-            } else if (((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue().equals("Plugins")) {
-                categories.addAll(ModrinthApi.getCategoriesForPlugins());
-            } else {
-                categories.addAll(ModrinthApi.getCategoriesForMods());
-            }
-
-            categories.forEach(
-                    c -> categoriesComboBox.addItem(new ComboItem<>(c.name, Utils.capitalize(c.name))));
-        }
+        ContentSearch.categories(isCurseForge, ((ComboItem<String>) sectionComboBox.getSelectedItem()).getValue())
+            .forEach(categoriesComboBox::addItem);
         updating = false;
     }
 }

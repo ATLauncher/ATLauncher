@@ -51,7 +51,9 @@ import com.atlauncher.constants.UIConstants;
 import com.atlauncher.data.BackupMode;
 import com.atlauncher.data.Instance;
 import com.atlauncher.data.ModManagement;
+import com.atlauncher.data.Server;
 import com.atlauncher.data.minecraft.loaders.LoaderType;
+import com.atlauncher.gui.dialogs.AddModsDialog;
 import com.atlauncher.managers.ConfigManager;
 import com.atlauncher.managers.InstanceManager;
 import com.atlauncher.utils.OS;
@@ -95,16 +97,17 @@ public class InformationSection extends SectionPanel {
 
     private JLabel numberOfLaunches = new JLabel();
 
-    public InformationSection(EditDialog editDialog, ModManagement serverOrInstance) {
+    public InformationSection(EditDialog editDialog, ModManagement serverOrInstance,
+        Map<SectionPanel, String> contentTabs) {
         super(editDialog, serverOrInstance);
 
         this.editDialog = editDialog;
 
-        setupComponents();
+        setupComponents(contentTabs);
         updateUIState();
     }
 
-    private void setupComponents() {
+    private void setupComponents(Map<SectionPanel, String> contentTabs) {
         JPanel topPanel = new JPanel();
 
         topPanel.setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 5));
@@ -217,77 +220,20 @@ public class InformationSection extends SectionPanel {
         // Space
         gbc.gridy++;
 
-        // Number Of Launches
-        gbc.gridx = 0;
+        boolean isInstance = instanceOrServer instanceof Instance;
+        addStat(gbc, GetText.tr("Number Of Launches"), numberOfLaunches);
+        if (isInstance) {
+            addStat(gbc, GetText.tr("Total Time Played"), totalTimePlayed);
+        }
+        addStat(gbc, isInstance ? GetText.tr("Last Played") : GetText.tr("Last Launched"), lastPlayed);
+        addStat(gbc, GetText.tr("Created"), created);
+        if (isInstance) {
+            addStat(gbc, GetText.tr("Last Updated"), lastUpdated);
+        }
         gbc.gridy++;
-        gbc.insets = UIConstants.LABEL_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_TRAILING;
-        JLabel numberOfLaunchesLabel = new JLabel(GetText.tr("Number Of Launches") + ": ");
-        numberOfLaunchesLabel.setFont(App.THEME.getBoldFont());
-        mainPanel.add(numberOfLaunchesLabel, gbc);
-
-        gbc.gridx++;
-        gbc.insets = UIConstants.FIELD_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_LEADING;
-        mainPanel.add(numberOfLaunches, gbc);
-
-        // Total Time Played
-        gbc.gridx = 0;
-        gbc.gridy++;
-        gbc.insets = UIConstants.LABEL_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_TRAILING;
-        JLabel totalTimePlayedLabel = new JLabel(GetText.tr("Total Time Played") + ": ");
-        totalTimePlayedLabel.setFont(App.THEME.getBoldFont());
-        mainPanel.add(totalTimePlayedLabel, gbc);
-
-        gbc.gridx++;
-        gbc.insets = UIConstants.FIELD_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_LEADING;
-        mainPanel.add(totalTimePlayed, gbc);
-
-        // Last Played
-        gbc.gridx = 0;
-        gbc.gridy++;
-        gbc.insets = UIConstants.LABEL_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_TRAILING;
-        JLabel lastPlayedLabel = new JLabel(GetText.tr("Last Played") + ": ");
-        lastPlayedLabel.setFont(App.THEME.getBoldFont());
-        mainPanel.add(lastPlayedLabel, gbc);
-
-        gbc.gridx++;
-        gbc.insets = UIConstants.FIELD_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_LEADING;
-        mainPanel.add(lastPlayed, gbc);
-
-        // Created
-        gbc.gridx = 0;
-        gbc.gridy++;
-        gbc.insets = UIConstants.LABEL_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_TRAILING;
-        JLabel createdLabel = new JLabel(GetText.tr("Created") + ": ");
-        createdLabel.setFont(App.THEME.getBoldFont());
-        mainPanel.add(createdLabel, gbc);
-
-        gbc.gridx++;
-        gbc.insets = UIConstants.FIELD_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_LEADING;
-        mainPanel.add(created, gbc);
-
-        // Last Updated
-        gbc.gridx = 0;
-        gbc.gridy++;
-        gbc.insets = UIConstants.LABEL_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_TRAILING;
-        JLabel lastUpdatedLabel = new JLabel(GetText.tr("Last Updated") + ": ");
-        lastUpdatedLabel.setFont(App.THEME.getBoldFont());
-        mainPanel.add(lastUpdatedLabel, gbc);
-
-        gbc.gridx++;
-        gbc.insets = UIConstants.FIELD_INSETS;
-        gbc.anchor = GridBagConstraints.BASELINE_LEADING;
         gbc.weighty = 1;
         gbc.weightx = 1;
-        mainPanel.add(lastUpdated, gbc);
+        mainPanel.add(Box.createGlue(), gbc);
 
         splitPane.setLeftComponent(mainPanel);
 
@@ -329,26 +275,11 @@ public class InformationSection extends SectionPanel {
             sideBar.addSeparator();
         }
 
-        SideBarButton manageModsButton = new SideBarButton(instanceOrServer.supportsPlugins()
-            ? GetText.tr("Manage Plugins") : GetText.tr("Manage Mods"));
-        manageModsButton.addActionListener(e -> {
-            editDialog.selectModsSection();
+        contentTabs.forEach((section, title) -> {
+            SideBarButton button = new SideBarButton(GetText.tr("Manage {0}", title));
+            button.addActionListener(e -> editDialog.selectContentSection(section));
+            sideBar.add(button);
         });
-        sideBar.add(manageModsButton);
-
-        if (instanceOrServer instanceof Instance) {
-            SideBarButton manageResourcePacksButton = new SideBarButton(GetText.tr("Manage Resource Packs"));
-            manageResourcePacksButton.addActionListener(e -> {
-                editDialog.selectSection(ResourcePacksSection.class);
-            });
-            sideBar.add(manageResourcePacksButton);
-
-            SideBarButton manageShaderPacksButton = new SideBarButton(GetText.tr("Manage Shader Packs"));
-            manageShaderPacksButton.addActionListener(e -> {
-                editDialog.selectSection(ShaderPacksSection.class);
-            });
-            sideBar.add(manageShaderPacksButton);
-        }
         sideBar.addSeparator();
         sideBar.add(Box.createVerticalGlue());
         sideBar.addSeparator();
@@ -363,6 +294,27 @@ public class InformationSection extends SectionPanel {
         add(splitPane, BorderLayout.CENTER);
     }
 
+    private void addStat(GridBagConstraints gbc, String title, JLabel value) {
+        gbc.gridx = 0;
+        gbc.gridy++;
+        gbc.insets = UIConstants.LABEL_INSETS;
+        gbc.anchor = GridBagConstraints.BASELINE_TRAILING;
+        JLabel label = new JLabel(title + ": ");
+        label.setFont(App.THEME.getBoldFont());
+        mainPanel.add(label, gbc);
+
+        gbc.gridx++;
+        gbc.insets = UIConstants.FIELD_INSETS;
+        gbc.anchor = GridBagConstraints.BASELINE_LEADING;
+        mainPanel.add(value, gbc);
+    }
+
+    private void setDate(JLabel label, Instant date, String fallback) {
+        boolean known = date != null && !Instant.EPOCH.equals(date);
+        label.setText(known ? getTimeAgo(date) : fallback);
+        label.setToolTipText(known ? formatter.format(Date.from(date)) : null);
+    }
+
     @Override
     public void updateUIState() {
         if (instanceOrServer instanceof Instance) {
@@ -370,24 +322,9 @@ public class InformationSection extends SectionPanel {
 
             numberOfLaunches.setText(instance.launcher.numPlays + "");
             totalTimePlayed.setText(convertDurationToHumanString(instance.launcher.totalPlayTime));
-            lastPlayed.setText(Instant.EPOCH.equals(instance.launcher.lastPlayed) ? GetText.tr("Never")
-                : getTimeAgo(instance.launcher.lastPlayed));
-            if (!Instant.EPOCH.equals(instance.launcher.lastPlayed)) {
-                lastPlayed.setToolTipText(formatter.format(new Date(instance.launcher.lastPlayed.toEpochMilli())));
-            }
-            created.setText(Instant.EPOCH.equals(instance.launcher.createdAt) ? GetText.tr("Unknown")
-                : getTimeAgo(instance.launcher.createdAt));
-            if (!Instant.EPOCH.equals(instance.launcher.createdAt)) {
-                created.setToolTipText(formatter.format(new Date(instance.launcher.createdAt.toEpochMilli())));
-            }
-
-            lastUpdated.setText(Instant.EPOCH.equals(instance.launcher.updatedAt) ? GetText.tr("Never")
-                : getTimeAgo(instance.launcher.updatedAt));
-            if (!Instant.EPOCH.equals(instance.launcher.updatedAt)) {
-                lastUpdated.setToolTipText(formatter.format(new Date(instance.launcher.updatedAt.toEpochMilli())));
-            } else {
-                lastUpdated.setToolTipText(null);
-            }
+            setDate(lastPlayed, instance.launcher.lastPlayed, GetText.tr("Never"));
+            setDate(created, instance.launcher.createdAt, GetText.tr("Unknown"));
+            setDate(lastUpdated, instance.launcher.updatedAt, GetText.tr("Never"));
 
             update.setVisible(instance.isUpdatable() && editDialog.hasUpdate());
             update.setEnabled(!isLaunchingOrLaunched && instance.launcher.isPlayable);
@@ -395,6 +332,11 @@ public class InformationSection extends SectionPanel {
             reinstall.setEnabled(!isLaunchingOrLaunched);
             manage.setEnabled(!isLaunchingOrLaunched);
             backup.setEnabled(!isLaunchingOrLaunched);
+        } else if (instanceOrServer instanceof Server) {
+            Server server = (Server) instanceOrServer;
+            numberOfLaunches.setText(Integer.toString(server.numLaunches));
+            setDate(lastPlayed, server.lastLaunched, GetText.tr("Never"));
+            setDate(created, server.createdAt, GetText.tr("Unknown"));
         }
 
         packLabel.setVisible(!instanceOrServer.isVanillaInstance());
@@ -474,6 +416,12 @@ public class InformationSection extends SectionPanel {
             InstanceManager.updateInstance(instance);
         }));
         item(actions, GetText.tr("Clone"), () -> InstanceActions.run(instance, instance::startClone));
+        if (ConfigManager.getConfigItem("platforms.curseforge.modsEnabled", true)) {
+            item(actions, GetText.tr("Download Worlds"), () -> InstanceActions.run(instance, () -> {
+                new AddModsDialog(parent, instance, "Worlds").setVisible(true);
+                editDialog.refreshTableModels();
+            }));
+        }
         menu(panel, manage, actions);
 
         JPopupMenu backups = new JPopupMenu();

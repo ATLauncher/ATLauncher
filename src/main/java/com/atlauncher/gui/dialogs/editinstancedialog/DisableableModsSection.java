@@ -63,6 +63,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.JToolBar;
 import javax.swing.RowFilter;
@@ -93,7 +94,6 @@ import com.atlauncher.data.curseforge.CurseForgeProject;
 import com.atlauncher.data.modrinth.ModrinthProject;
 import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.dbus.DBusUtils;
-import com.atlauncher.gui.dialogs.AddModsDialog;
 import com.atlauncher.gui.dialogs.ProgressDialog;
 import com.atlauncher.gui.panels.LoadingPanel;
 import com.atlauncher.managers.ConfigManager;
@@ -132,7 +132,7 @@ public class DisableableModsSection extends SectionPanel {
     private final List<Type> modTypes;
     private final boolean showVersionColumn;
 
-    private final SideBarButton downloadMoreSideBarButton = new SideBarButton(GetText.tr("Download More"));
+    private ContentBrowser browser;
     private final SideBarButton addFileSideBarButton = new SideBarButton(GetText.tr("Add File"));
     private final SideBarButton checkForUpdatesSideBarButton = new SideBarButton(GetText.tr("Check For Updates"));
     private final SideBarButton reinstallSideBarButton = new SideBarButton(GetText.tr("Reinstall"));
@@ -264,7 +264,8 @@ public class DisableableModsSection extends SectionPanel {
         topPanel.add(Box.createHorizontalStrut(10));
         topPanel.add(searchField);
 
-        add(topPanel, BorderLayout.NORTH);
+        JPanel installed = new JPanel(new BorderLayout());
+        installed.add(topPanel, BorderLayout.NORTH);
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
         splitPane.setDividerSize(0);
@@ -379,18 +380,6 @@ public class DisableableModsSection extends SectionPanel {
         content.add(new JLabel(GetText.tr("Failed to load"), SwingConstants.CENTER), "error");
         splitPane.setLeftComponent(content);
 
-        downloadMoreSideBarButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                // TODO: Analytics
-                List<DisableableMod> before = new ArrayList<>(instanceOrServer.getMods());
-                new AddModsDialog(parent, instanceOrServer, getBrowseSection()).setVisible(true);
-                if (!before.equals(instanceOrServer.getMods())) {
-                    editDialog.refreshTableModels();
-                }
-            }
-        });
-
         addFileSideBarButton.addActionListener(new ActionListener() {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -482,7 +471,6 @@ public class DisableableModsSection extends SectionPanel {
         sideBar.setFloatable(false);
 
         sideBar.addSeparator();
-        sideBar.add(downloadMoreSideBarButton);
         sideBar.add(addFileSideBarButton);
         sideBar.addSeparator();
         sideBar.add(checkForUpdatesSideBarButton);
@@ -512,7 +500,32 @@ public class DisableableModsSection extends SectionPanel {
             }
         });
 
-        add(splitPane, BorderLayout.CENTER);
+        installed.add(splitPane, BorderLayout.CENTER);
+        if ((modTypes.get(0) == Type.datapack && !(instanceOrServer instanceof Instance))
+            || (!ConfigManager.getConfigItem("platforms.curseforge.modsEnabled", true)
+                && !ConfigManager.getConfigItem("platforms.modrinth.modsEnabled", true))) {
+            add(installed, BorderLayout.CENTER);
+            return;
+        }
+        JTabbedPane views = new JTabbedPane();
+        views.addTab(GetText.tr("Installed"), installed);
+        browser = new ContentBrowser(editDialog, instanceOrServer, modTypes.get(0), getBrowseSection());
+        views.addTab(GetText.tr("Browse"), browser);
+        SideBarButton browseButton = new SideBarButton(getBrowseButtonText());
+        sideBar.add(browseButton, sideBar.getComponentIndex(addFileSideBarButton) + 1);
+        browseButton.addActionListener(e -> views.setSelectedComponent(browser));
+        if (instanceOrServer.getLoaderVersion() == null && modTypes.contains(Type.mods)) {
+            views.setEnabledAt(1, false);
+            views.setToolTipTextAt(1, GetText.tr("In order to download mods, you must have a modloader installed"));
+            browseButton.setEnabled(false);
+            browseButton.setToolTipText(views.getToolTipTextAt(1));
+        }
+        views.addChangeListener(e -> {
+            if (views.getSelectedComponent() == browser) {
+                browser.activate();
+            }
+        });
+        add(views, BorderLayout.CENTER);
     }
 
     private void updateRowFilter() {
@@ -525,6 +538,21 @@ public class DisableableModsSection extends SectionPanel {
         } else {
             RowFilter<DefaultTableModel, Object> combinedFilter = RowFilter.andFilter(activeFilters);
             sorter.setRowFilter(combinedFilter);
+        }
+    }
+
+    private String getBrowseButtonText() {
+        switch (modTypes.get(0)) {
+            case datapack:
+                return GetText.tr("Browse Data Packs");
+            case plugins:
+                return GetText.tr("Browse Plugins");
+            case resourcepack:
+                return GetText.tr("Browse Resource Packs");
+            case shaderpack:
+                return GetText.tr("Browse Shader Packs");
+            default:
+                return GetText.tr("Browse Mods");
         }
     }
 
@@ -619,6 +647,12 @@ public class DisableableModsSection extends SectionPanel {
 
     @Override
     void onSelected() {
+        if (editDialog.installs.active()) {
+            if (!loaded) {
+                showLoading();
+            }
+            return;
+        }
         requested = true;
         if (prefetched != null) {
             applyRows(prefetched);
@@ -673,6 +707,9 @@ public class DisableableModsSection extends SectionPanel {
     @Override
     public void removeNotify() {
         invalidateRows(true);
+        if (browser != null) {
+            browser.cancel();
+        }
         super.removeNotify();
     }
 
@@ -1152,20 +1189,9 @@ public class DisableableModsSection extends SectionPanel {
                 .setToolTipText(GetText.tr("Select one or more items in the table to the left"));
         }
 
-        if (instanceOrServer.getLoaderVersion() == null && modTypes.contains(Type.mods)) {
-            downloadMoreSideBarButton.setEnabled(false);
-            downloadMoreSideBarButton
-                .setToolTipText(GetText.tr("In order to download mods, you must have a modloader installed"));
-        } else {
-            downloadMoreSideBarButton.setEnabled(!isBusy());
-            downloadMoreSideBarButton.setToolTipText(!isLaunchingOrLaunched ? null
-                : GetText.tr("Select one or more items in the table to the left"));
+        if (browser != null) {
+            browser.updateActions();
         }
-
-        downloadMoreSideBarButton.setVisible(
-            (modTypes.get(0) != Type.datapack || instanceOrServer instanceof Instance)
-                && (ConfigManager.getConfigItem("platforms.curseforge.modsEnabled", true)
-                    || ConfigManager.getConfigItem("platforms.modrinth.modsEnabled", true)));
         addFileSideBarButton.setEnabled(!isBusy());
         refreshSideBarButton.setEnabled(!isBusy());
     }
