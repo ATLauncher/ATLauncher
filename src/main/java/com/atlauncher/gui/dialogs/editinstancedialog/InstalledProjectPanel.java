@@ -27,6 +27,7 @@ import java.awt.RenderingHints;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 
@@ -57,7 +58,7 @@ import com.atlauncher.utils.Utils;
 import com.atlauncher.workers.BackgroundImageWorker;
 
 final class InstalledProjectPanel extends JPanel {
-    private static final int LOGO = 52;
+    private static final int LOGO = BackgroundImageWorker.PROJECT_ICON_SIZE;
     private static final int THUMB = 18;
     private final JTable table;
     private final ModManagement target;
@@ -69,7 +70,19 @@ final class InstalledProjectPanel extends JPanel {
     private final JButton modrinth = providerButton("modrinth", GetText.tr("Open on Modrinth"));
     private final JTextArea description = new JTextArea(1, 1);
     private final JScrollPane text = new JScrollPane(description);
-    private final Map<String, ImageIcon> images = new HashMap<>();
+    // Keep recently painted icons only. The shared disk cache handles revisits.
+    static final class IconCache extends LinkedHashMap<String, ImageIcon> {
+        IconCache() {
+            super(64, 0.75f, true);
+        }
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, ImageIcon> eldest) {
+            return size() > 128;
+        }
+    }
+
+    private final IconCache images = new IconCache();
     private final Map<String, SwingWorker<ImageIcon, Void>> loading = new HashMap<>();
     private final Map<String, String> authors = new HashMap<>();
     private final Timer delay = new Timer(250, e -> fetchAuthor());
@@ -298,6 +311,8 @@ final class InstalledProjectPanel extends JPanel {
         cancelLookup();
         loading.values().forEach(worker -> worker.cancel(true));
         loading.clear();
+        images.clear();
+        logo.setIcon(null);
         super.removeNotify();
     }
 

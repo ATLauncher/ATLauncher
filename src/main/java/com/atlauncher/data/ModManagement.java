@@ -34,6 +34,7 @@ import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.interfaces.NetworkProgressable;
 import com.atlauncher.network.Download;
 import com.atlauncher.utils.FileUtils;
+import com.atlauncher.workers.BackgroundImageWorker;
 
 import okhttp3.OkHttpClient;
 
@@ -57,9 +58,15 @@ public interface ModManagement {
 
     public abstract List<DisableableMod> getMods();
 
-    public abstract void addMod(DisableableMod mod);
+    default void addMod(DisableableMod mod) {
+        getMods().add(mod);
+        BackgroundImageWorker.prefetchProjectIcon(mod.getIconUrl());
+    }
 
-    public abstract void addMods(List<DisableableMod> modsToAdd);
+    default void addMods(List<DisableableMod> modsToAdd) {
+        getMods().addAll(modsToAdd);
+        modsToAdd.forEach(mod -> BackgroundImageWorker.prefetchProjectIcon(mod.getIconUrl()));
+    }
 
     public abstract void removeMod(DisableableMod mod);
 

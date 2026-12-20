@@ -17,7 +17,10 @@
  */
 package com.atlauncher.workers;
 
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import javax.swing.ImageIcon;
 import javax.swing.JLabel;
@@ -25,10 +28,39 @@ import javax.swing.SwingWorker;
 
 import com.atlauncher.FileSystem;
 import com.atlauncher.Network;
+import com.atlauncher.managers.LogManager;
 
 import okhttp3.HttpUrl;
 
 public class BackgroundImageWorker extends SwingWorker<ImageIcon, Object> {
+    public static final int PROJECT_ICON_SIZE = 52;
+    // Only URLs wait in the queue. A full queue must never block an install or the EDT.
+    private static final ThreadPoolExecutor PREFETCH = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(1024), task -> {
+            Thread thread = new Thread(task, "Project icon prefetch");
+            thread.setDaemon(true);
+            return thread;
+        }, new ThreadPoolExecutor.DiscardPolicy());
+
+    static {
+        PREFETCH.allowCoreThreadTimeOut(true);
+    }
+
+    public static void prefetchProjectIcon(String url) {
+        if (url == null || url.trim().isEmpty()) {
+            return;
+        }
+        PREFETCH.execute(() -> {
+            try {
+                load(url, PROJECT_ICON_SIZE, PROJECT_ICON_SIZE, null);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                LogManager.debug("Could not prefetch project icon: " + e);
+            }
+        });
+    }
+
     private final JLabel label;
     private final String url;
     private final int width;

@@ -2456,6 +2456,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
             instanceLauncher.isDev = this.version.isDev;
             instanceLauncher.isPlayable = true;
             instanceLauncher.mods = this.modsInstalled;
+            modsInstalled.forEach(mod -> BackgroundImageWorker.prefetchProjectIcon(mod.getIconUrl()));
             instanceLauncher.requiredMemory = getRequiredMemory(this.packVersion.memory);
             instanceLauncher.requiredPermGen = this.packVersion.permGen;
             instanceLauncher.assetsMapToResources = this.assetsMapToResources;
@@ -2608,6 +2609,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
 
         if (pack.curseForgeProject == null) {
             server.mods = this.modsInstalled;
+            modsInstalled.forEach(mod -> BackgroundImageWorker.prefetchProjectIcon(mod.getIconUrl()));
             server.javaVersion = this.minecraftVersion.javaVersion;
         }
 

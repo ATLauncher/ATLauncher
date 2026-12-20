@@ -31,8 +31,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.atlauncher.data.curseforge.CurseForgeAttachment;
 import com.atlauncher.data.curseforge.CurseForgeProject;
+import com.atlauncher.data.minecraft.MinecraftVersion;
 import com.atlauncher.network.Download;
 import com.atlauncher.utils.Hashing;
+import com.atlauncher.workers.BackgroundImageWorker;
 
 class DisableableModTest {
     @TempDir
@@ -70,6 +72,24 @@ class DisableableModTest {
         assertEquals(logo.url, mod.getIconUrl());
         logo.thumbnailUrl = "https://example.com/thumbnail.png";
         assertEquals(logo.thumbnailUrl, mod.getIconUrl());
+    }
+
+    @Test
+    void singleAndBulkAddsQueueProviderIcons() {
+        DisableableMod mod = new DisableableMod();
+        mod.curseForgeProject = new CurseForgeProject();
+        mod.curseForgeProject.logo = new CurseForgeAttachment();
+        mod.curseForgeProject.logo.url = "https://example.com/project.png";
+        Server server = new Server();
+        Instance instance = new Instance(new MinecraftVersion());
+        instance.launcher = new InstanceLauncher();
+        instance.launcher.mods = new java.util.ArrayList<>();
+        try (org.mockito.MockedStatic<BackgroundImageWorker> images = org.mockito.Mockito.mockStatic(BackgroundImageWorker.class)) {
+            server.addMod(mod);
+            instance.addMods(Collections.singletonList(mod));
+            images.verify(() -> BackgroundImageWorker.prefetchProjectIcon("https://example.com/project.png"),
+                org.mockito.Mockito.times(2));
+        }
     }
 
     @Test

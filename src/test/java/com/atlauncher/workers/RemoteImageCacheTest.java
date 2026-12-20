@@ -84,6 +84,16 @@ class RemoteImageCacheTest {
     }
 
     @Test
+    void prefetchedProjectIconIsReusedAcrossSizesAndCacheInstances() throws Exception {
+        bytes = image(0xff0000);
+        int size = BackgroundImageWorker.PROJECT_ICON_SIZE;
+        assertEquals(size, cache().load(URL, null, size, size).getIconWidth());
+        assertEquals(46, cache().load(URL, null, 46, 46).getIconWidth());
+        assertEquals(size, cache().load(URL, null, size, size).getIconWidth());
+        assertEquals(1, requests.size());
+    }
+
+    @Test
     void changedProviderRevisionBypassesFreshCacheAndValidators() throws Exception {
         bytes = image(0xff0000);
         ImageIcon first = load("first");

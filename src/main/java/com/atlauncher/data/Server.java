@@ -838,16 +838,6 @@ public class Server implements ModManagement {
     }
 
     @Override
-    public void addMod(DisableableMod mod) {
-        mods.add(mod);
-    }
-
-    @Override
-    public void addMods(List<DisableableMod> modsToAdd) {
-        mods.addAll(modsToAdd);
-    }
-
-    @Override
     public void removeMod(DisableableMod mod) {
         mods.remove(mod);
         FileUtils.delete(
@@ -1058,7 +1048,7 @@ public class Server implements ModManagement {
 
         // add this mod to the instance (if not a world)
         if (dm.type != com.atlauncher.data.Type.worlds) {
-            mods.add(dm);
+            addMod(dm);
             this.save();
         }
 
@@ -1158,7 +1148,7 @@ public class Server implements ModManagement {
         }
 
         // add this mod
-        this.mods.add(dm);
+        addMod(dm);
         this.save();
 
         // #. {0} is the name of a mod that was installed
@@ -1374,7 +1364,7 @@ public class Server implements ModManagement {
                 }
 
                 allMods.forEach(mod -> LogManager.info("Found extra mod with name of " + mod.file));
-                mods.addAll(allMods);
+                addMods(allMods);
                 save();
                 progressDialog.close();
             }));

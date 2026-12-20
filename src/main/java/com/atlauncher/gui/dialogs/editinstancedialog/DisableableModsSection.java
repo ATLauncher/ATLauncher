@@ -104,6 +104,7 @@ import com.atlauncher.utils.FileUtils;
 import com.atlauncher.utils.OS;
 import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.Utils;
+import com.atlauncher.workers.BackgroundImageWorker;
 import com.formdev.flatlaf.icons.FlatSearchIcon;
 
 public class DisableableModsSection extends SectionPanel {
@@ -592,7 +593,7 @@ public class DisableableModsSection extends SectionPanel {
             }
             if (Utils.copyFile(file, destination, true)) {
                 mod.scanInternalModMetadata(destination.toPath());
-                instanceOrServer.getMods().add(mod);
+                instanceOrServer.addMod(mod);
                 tableModel.addRow(ModTableLoader.row(instanceOrServer, mod, mod.fileMetadata, mod.disabled,
                     destination.lastModified()));
                 added = true;
@@ -884,6 +885,10 @@ public class DisableableModsSection extends SectionPanel {
 
         if (!dialog.wasClosed && dialog.getReturnValue() != null) {
             dialog.getReturnValue().run();
+            for (int row : rows) {
+                DisableableMod mod = (DisableableMod) tableModel.getValueAt(row, 0);
+                BackgroundImageWorker.prefetchProjectIcon(mod.getIconUrl());
+            }
             reloadRows(rows);
             instanceOrServer.save();
             sorter.sort();
@@ -930,7 +935,7 @@ public class DisableableModsSection extends SectionPanel {
                 continue;
             }
 
-            instanceOrServer.getMods().add(newMod);
+            instanceOrServer.addMod(newMod);
 
             // then update the tables Mod to be correct
             Optional<Integer> foundRow = Arrays.stream(rows).boxed()

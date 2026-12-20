@@ -247,6 +247,62 @@ class EditDialogTest {
     }
 
     @Test
+    void installedIconsKeepOnlyRecentlyPaintedThumbnails() {
+        InstalledProjectPanel.IconCache cache = new InstalledProjectPanel.IconCache();
+        javax.swing.ImageIcon selected = new javax.swing.ImageIcon();
+        cache.put("selected", selected);
+        for (int i = 0; i < 500; i++) {
+            cache.put("project" + i, new javax.swing.ImageIcon());
+            assertSame(selected, cache.get("selected"));
+        }
+        assertEquals(128, cache.size());
+        assertFalse(cache.containsKey("project0"));
+        assertTrue(cache.containsKey("project499"));
+    }
+
+    @Test
+    void browseMountsOnlyViewportCardsAndReleasesOldResults() throws Exception {
+        Instance target = instance(UUID.randomUUID(), "Virtual");
+        target.launcher.mods = new ArrayList<>();
+        SwingUtilities.invokeAndWait(() -> {
+            InstanceManager.addInstance(target);
+            EditDialog.open(target, ModsSection.class);
+            EditDialog editor = EditDialog.find(target);
+            try {
+                ContentBrowser browser = find(find(editor, ModsSection.class), ContentBrowser.class);
+                browser.buildControls();
+                ((JTabbedPane) browser.getParent()).setSelectedComponent(browser);
+                BrowserProject.Page page = new BrowserProject.Page();
+                for (int i = 0; i < 500; i++) {
+                    page.results.add(new BrowserProject("id" + i, "Project " + i, "Description", null, 100,
+                        "slug" + i, "Author", Type.mods));
+                }
+                browser.appendPage(page, 0);
+                editor.validate();
+                javax.swing.JScrollPane scroll = find(browser, javax.swing.JScrollPane.class);
+                JLabel first = find(browser, JLabel.class, l -> "Project 0".equals(l.getText()));
+                assertNotNull(first);
+                Container grid = first.getParent().getParent().getParent().getParent();
+                assertTrue(grid.getComponentCount() > 1 && grid.getComponentCount() < 40);
+                assertNull(find(browser, JLabel.class, l -> "Project 499".equals(l.getText())));
+                scroll.getVerticalScrollBar().setValue(scroll.getVerticalScrollBar().getMaximum());
+                editor.validate();
+                assertFalse(first.isShowing());
+                assertNotNull(find(browser, JLabel.class, l -> "Project 499".equals(l.getText())));
+                assertTrue(grid.getComponentCount() < 40);
+                scroll.getVerticalScrollBar().setValue(0);
+                editor.validate();
+                assertNotNull(find(browser, JLabel.class, l -> "Project 0".equals(l.getText())));
+                browser.cancel();
+                assertEquals(0, grid.getComponentCount());
+            } finally {
+                editor.dispose();
+                InstanceManager.removeInstance(target);
+            }
+        });
+    }
+
+    @Test
     void projectLinksFollowSelectedRowAndRefreshedMetadata() throws Exception {
         Instance target = instance(UUID.randomUUID(), "Links");
         SwingUtilities.invokeAndWait(() -> {

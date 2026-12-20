@@ -22,8 +22,6 @@ import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -96,8 +94,16 @@ final class ContentBrowser extends JPanel {
     private final JLabel notice = new JLabel();
     private final JButton recommended = new JButton();
     private final JLabel summary = new JLabel();
-    private final GridBagLayout gridLayout = new GridBagLayout();
-    private final JPanel grid = new JPanel(gridLayout);
+    private final JPanel grid = new JPanel(null) {
+        @Override
+        public void doLayout() {
+            renderViewport();
+        }
+    };
+    private final List<Entry> filtered = new ArrayList<>();
+    private final Map<Entry, Row> mounted = new HashMap<>();
+    private int[] offsets = { 0 };
+    private int cardHeight;
     private int columns = 1;
     private final JPanel results = new JPanel(new BorderLayout());
     private final JScrollPane scroll = new JScrollPane(results);
@@ -106,7 +112,7 @@ final class ContentBrowser extends JPanel {
     private final JLabel message = new JLabel("", SwingConstants.CENTER);
     private final JButton alternative = new JButton();
     private final Timer debounce = new Timer(350, e -> search(0));
-    private final List<Row> rows = new ArrayList<>();
+    private final List<Entry> rows = new ArrayList<>();
     private final Map<String, String> feedback = new HashMap<>();
     private SwingWorker<?, ?> request;
     private SwingWorker<?, ?> categories;
@@ -160,6 +166,12 @@ final class ContentBrowser extends JPanel {
             displayRows();
             return;
         }
+        buildControls();
+        configure();
+        search(0);
+    }
+
+    void buildControls() {
         initialized = true;
         if (ConfigManager.getConfigItem("platforms.curseforge.modsEnabled", true)) {
             addProvider(ModPlatform.CURSEFORGE, "curseforge");
@@ -202,7 +214,10 @@ final class ContentBrowser extends JPanel {
         results.add(feed, BorderLayout.NORTH);
         tail.setVisible(false);
         tail.addActionListener(e -> search(page + 1));
-        scroll.getViewport().addChangeListener(e -> loadMoreIfNeeded());
+        scroll.getViewport().addChangeListener(e -> {
+            renderViewport();
+            loadMoreIfNeeded();
+        });
         scroll.setBorder(null);
         scroll.getVerticalScrollBar().setUnitIncrement(32);
         scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
@@ -213,8 +228,6 @@ final class ContentBrowser extends JPanel {
                 if (columns != count) {
                     columns = count;
                     layoutRows();
-                    loadedHeight = grid.getPreferredSize().height;
-                    grid.revalidate();
                 }
             }
         });
@@ -254,8 +267,6 @@ final class ContentBrowser extends JPanel {
                 debounce.restart();
             }
         });
-        configure();
-        search(0);
     }
 
     private void filterChanged() {
@@ -343,9 +354,9 @@ final class ContentBrowser extends JPanel {
 
     private void resetResults() {
         cancelSearch();
-        rows.forEach(Row::cancel);
+        filtered.clear();
         rows.clear();
-        grid.removeAll();
+        layoutRows();
         seen.clear();
         tail.setVisible(false);
         summary.setText("");
@@ -364,7 +375,7 @@ final class ContentBrowser extends JPanel {
             return;
         }
         // Layout can still report the previous page's height while new rows are being added.
-        if (grid.getComponentCount() == 0 || scroll.getViewport().getViewRect().getMaxY() >= loadedHeight - 220) {
+        if (filtered.isEmpty() || scroll.getViewport().getViewRect().getMaxY() >= loadedHeight - 220) {
             search(page + 1);
         }
     }
@@ -408,21 +419,7 @@ final class ContentBrowser extends JPanel {
                         : found.message, link == null);
                     return;
                 }
-                int before = rows.size();
-                for (BrowserProject project : found.results) {
-                    if (seen.add(project.key)) {
-                        rows.add(new Row(project));
-                    }
-                }
-                tail.setVisible(false);
-                if (number == 0) {
-                    scroll.getViewport().setViewPosition(new java.awt.Point());
-                }
-                displayRows();
-                more = found.more && rows.size() > before;
-                if (more && grid.getComponentCount() == 0) {
-                    cards.show(body, "loading");
-                }
+                appendPage(found, number);
             }, () -> {
                 request = null;
                 if (number == 0) {
@@ -435,18 +432,99 @@ final class ContentBrowser extends JPanel {
             });
     }
 
+    void appendPage(BrowserProject.Page found, int number) {
+        int before = rows.size();
+        for (BrowserProject project : found.results) {
+            if (seen.add(project.key)) {
+                rows.add(new Entry(project));
+            }
+        }
+        tail.setVisible(false);
+        if (number == 0) {
+            scroll.getViewport().setViewPosition(new java.awt.Point());
+        }
+        displayRows();
+        more = found.more && rows.size() > before;
+        if (more && filtered.isEmpty()) {
+            cards.show(body, "loading");
+        }
+    }
+
+    // Keep the data and selected version when a card scrolls out of the viewport.
+    private static final class Entry {
+        final BrowserProject project;
+        ContentInstallQueue.Versions available;
+        int selection;
+        int extraHeight;
+
+        Entry(BrowserProject project) {
+            this.project = project;
+        }
+    }
+
     private void layoutRows() {
-        GridBagConstraints cell = new GridBagConstraints();
-        cell.weightx = 1;
-        cell.fill = GridBagConstraints.BOTH;
-        for (int i = 0; i < grid.getComponentCount(); i++) {
-            Row row = (Row) grid.getComponent(i);
-            cell.gridx = i % columns;
-            cell.gridy = i / columns;
-            gridLayout.setConstraints(row, cell);
-            row.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, i % columns == 0 ? 0 : 1, 1, 0, UIManager.getColor("Separator.foreground")),
-                BorderFactory.createEmptyBorder(8, 10, 8, 10)));
+        if (cardHeight == 0 && !filtered.isEmpty()) {
+            Entry first = filtered.get(0);
+            Row sample = mounted.computeIfAbsent(first, Row::new);
+            cardHeight = sample.getPreferredSize().height;
+        }
+        int lines = (filtered.size() + columns - 1) / columns;
+        offsets = new int[lines + 1];
+        for (int i = 0; i < filtered.size(); i++) {
+            int line = i / columns;
+            offsets[line + 1] = Math.max(offsets[line + 1],
+                offsets[line] + cardHeight + filtered.get(i).extraHeight);
+        }
+        loadedHeight = offsets[lines];
+        grid.setPreferredSize(new Dimension(0, loadedHeight));
+        renderViewport();
+        grid.revalidate();
+        grid.repaint();
+    }
+
+    private void renderViewport() {
+        if (filtered.isEmpty()) {
+            mounted.values().forEach(Row::cancel);
+            mounted.clear();
+            if (grid.getComponentCount() > 0) {
+                grid.removeAll();
+            }
+            return;
+        }
+        java.awt.Rectangle view = scroll.getViewport().getViewRect();
+        int top = Math.max(0, view.y - grid.getY());
+        int line = java.util.Arrays.binarySearch(offsets, top);
+        int first = Math.max(0, (line < 0 ? -line - 2 : line) - 1);
+        int end = first;
+        while (end < offsets.length - 1 && offsets[end] <= top + view.height) {
+            end++;
+        }
+        // Buffer one line on each side, including expanded version pickers.
+        int limit = Math.min(filtered.size(), (end + 1) * columns);
+        List<Entry> visible = filtered.subList(first * columns, limit);
+        boolean changed = mounted.entrySet().removeIf(item -> {
+            if (visible.contains(item.getKey())) {
+                return false;
+            }
+            item.getValue().cancel();
+            grid.remove(item.getValue());
+            return true;
+        });
+        for (int i = first * columns; i < limit; i++) {
+            Row row = mounted.computeIfAbsent(filtered.get(i), Row::new);
+            if (row.getParent() != grid) {
+                grid.add(row);
+                changed = true;
+            }
+            int col = i % columns;
+            int y = i / columns;
+            int x = grid.getWidth() * col / columns;
+            row.setDivider(col != 0);
+            row.setBounds(x, offsets[y], grid.getWidth() * (col + 1) / columns - x, offsets[y + 1] - offsets[y]);
+        }
+        if (changed) {
+            grid.revalidate();
+            grid.repaint();
         }
     }
 
@@ -476,34 +554,27 @@ final class ContentBrowser extends JPanel {
         if (rows.isEmpty()) {
             return;
         }
-        int count = 0;
-        for (Row row : rows) {
-            if (!hide.isSelected() || row.project.installed(target) == null) {
-                if (row.getParent() != grid) {
-                    grid.add(row, count);
-                }
-                count++;
-                row.update();
-            } else {
-                grid.remove(row);
+        filtered.clear();
+        for (Entry entry : rows) {
+            if (!hide.isSelected() || entry.project.installed(target) == null) {
+                filtered.add(entry);
             }
         }
         layoutRows();
-        summary.setText(GetText.tr("{0} shown", grid.getComponentCount()) + "  \u00b7  " + compatibility());
-        if (grid.getComponentCount() == 0 && !more && !tail.isVisible()) {
+        mounted.values().forEach(Row::update);
+        summary.setText(GetText.tr("{0} shown", filtered.size()) + "  \u00b7  " + compatibility());
+        if (filtered.isEmpty() && !more && !tail.isVisible()) {
             empty(GetText.tr("All matching projects are installed."), false);
         } else {
             cards.show(body, "results");
         }
-        loadedHeight = grid.getPreferredSize().height;
-        grid.revalidate();
-        grid.repaint();
+
         SwingUtilities.invokeLater(this::loadMoreIfNeeded);
     }
 
     void updateActions() {
         if (initialized && isShowing()) {
-            rows.forEach(Row::update);
+            mounted.values().forEach(Row::update);
         }
     }
 
@@ -560,7 +631,6 @@ final class ContentBrowser extends JPanel {
         final JComboBox<Object> versions = new JComboBox<>();
         BackgroundImageWorker image;
         SwingWorker<?, ?> lookup;
-        ContentInstallQueue.Versions available;
 
         @Override
         public Dimension getPreferredSize() {
@@ -568,9 +638,23 @@ final class ContentBrowser extends JPanel {
             return new Dimension(0, super.getPreferredSize().height);
         }
 
-        Row(BrowserProject project) {
+        private final Entry entry;
+        private boolean divider;
+
+        void setDivider(boolean show) {
+            if (getBorder() == null || divider != show) {
+                divider = show;
+                setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0, show ? 1 : 0, 1, 0, UIManager.getColor("Separator.foreground")),
+                    BorderFactory.createEmptyBorder(8, 10, 8, 10)));
+            }
+        }
+
+        Row(Entry entry) {
             super(new BorderLayout(10, 0));
-            this.project = project;
+            this.entry = entry;
+            this.project = entry.project;
+            setDivider(false);
             JLabel logo = new JLabel();
             logo.setPreferredSize(new Dimension(46, 46));
             if (project.icon != null && !project.icon.isEmpty()) {
@@ -617,7 +701,15 @@ final class ContentBrowser extends JPanel {
                     return this;
                 }
             });
-            versions.addActionListener(e -> update());
+            if (entry.available != null) {
+                entry.available.choices().forEach(versions::addItem);
+                versions.setSelectedIndex(entry.selection);
+                footer.add(versions, BorderLayout.CENTER);
+            }
+            versions.addActionListener(e -> {
+                entry.selection = versions.getSelectedIndex();
+                update();
+            });
             footer.add(status, BorderLayout.SOUTH);
             details.add(footer, BorderLayout.SOUTH);
             add(details, BorderLayout.CENTER);
@@ -644,13 +736,14 @@ final class ContentBrowser extends JPanel {
             choose.addActionListener(e -> chooseVersion());
             install.addActionListener(e -> {
                 feedback.remove(project.key);
-                editor.installs.enqueue(ContentBrowser.this, project, available,
-                    available == null ? 0 : versions.getSelectedIndex());
+                editor.installs.enqueue(ContentBrowser.this, project, entry.available,
+                    entry.available == null ? 0 : versions.getSelectedIndex());
             });
+            update();
         }
 
         void chooseVersion() {
-            if (available != null) {
+            if (entry.available != null) {
                 versions.showPopup();
                 return;
             }
@@ -661,7 +754,7 @@ final class ContentBrowser extends JPanel {
                     return;
                 }
                 feedback.remove(project.key);
-                available = options;
+                entry.available = options;
                 options.choices().forEach(versions::addItem);
                 DisableableMod current = project.installed(target);
                 for (int i = 0; i < versions.getItemCount(); i++) {
@@ -671,8 +764,8 @@ final class ContentBrowser extends JPanel {
                     }
                 }
                 footer.add(versions, BorderLayout.CENTER);
-                loadedHeight = grid.getPreferredSize().height;
-                grid.revalidate();
+                entry.extraHeight = Math.max(0, getPreferredSize().height - cardHeight);
+                layoutRows();
                 update();
                 if (isShowing()) {
                     SwingUtilities.invokeLater(() -> {
@@ -694,15 +787,15 @@ final class ContentBrowser extends JPanel {
             boolean installed = current != null;
             boolean queued = editor.installs.contains(project);
             boolean enabled = editor.canInstall() && !queued && lookup == null;
-            install.setEnabled(enabled && (!installed || available != null));
-            install.setToolTipText(available != null ? GetText.tr("Install selected version")
+            install.setEnabled(enabled && (!installed || entry.available != null));
+            install.setToolTipText(entry.available != null ? GetText.tr("Install selected version")
                 : installed ? GetText.tr("Use the arrow to change version")
                     : GetText.tr("Install the latest compatible version"));
             choose.setEnabled(enabled);
             versions.setEnabled(enabled);
             String label = GetText.tr("Install");
             if (installed) {
-                label = available == null ? GetText.tr("Installed")
+                label = entry.available == null ? GetText.tr("Installed")
                     : ContentInstallQueue.Versions.matches(versions.getSelectedItem(), current)
                         ? GetText.tr("Reinstall") : GetText.tr("Change Version");
             }

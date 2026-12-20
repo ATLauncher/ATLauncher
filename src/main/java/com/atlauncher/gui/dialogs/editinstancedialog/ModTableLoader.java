@@ -155,7 +155,7 @@ final class ModTableLoader {
         updates.forEach((mod, metadata) -> mod.fileMetadata = metadata);
         toggled.forEach((mod, disabled) -> mod.disabled = disabled);
         target.getMods().removeAll(removed);
-        target.getMods().addAll(discovered);
+        target.addMods(discovered);
         return true;
     }
 

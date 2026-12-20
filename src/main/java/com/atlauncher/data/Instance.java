@@ -3148,7 +3148,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
                 }
 
                 mods.forEach(mod -> LogManager.info("Found extra mod with name of " + mod.file));
-                launcher.mods.addAll(mods);
+                addMods(mods);
                 save();
                 progressDialog.close();
             }));
@@ -3381,16 +3381,6 @@ public class Instance extends MinecraftVersion implements ModManagement {
     }
 
     @Override
-    public void addMod(DisableableMod mod) {
-        launcher.mods.add(mod);
-    }
-
-    @Override
-    public void addMods(List<DisableableMod> modsToAdd) {
-        launcher.mods.addAll(modsToAdd);
-    }
-
-    @Override
     public void removeMod(DisableableMod mod) {
         launcher.mods.remove(mod);
         FileUtils.delete(
@@ -3600,7 +3590,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
         // add this mod to the instance (if not a world)
         if (dm.type != com.atlauncher.data.Type.worlds) {
-            this.launcher.mods.add(dm);
+            addMod(dm);
             this.save();
         }
 
@@ -3723,7 +3713,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
         }
 
         // add this mod
-        this.launcher.mods.add(dm);
+        addMod(dm);
         this.save();
 
         // #. {0} is the name of a mod that was installed
