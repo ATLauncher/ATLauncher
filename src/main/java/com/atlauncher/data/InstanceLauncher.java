@@ -17,10 +17,14 @@
  */
 package com.atlauncher.data;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.atlauncher.Gsons;
 import com.atlauncher.annot.Json;
 import com.atlauncher.data.curseforge.CurseForgeFile;
 import com.atlauncher.data.curseforge.CurseForgeProject;
@@ -35,6 +39,7 @@ import com.atlauncher.data.modrinth.ModrinthVersion;
 import com.atlauncher.data.modrinth.pack.ModrinthModpackManifest;
 import com.atlauncher.data.multimc.MultiMCManifest;
 import com.atlauncher.data.technic.TechnicModpack;
+import com.google.gson.JsonObject;
 import com.google.gson.annotations.SerializedName;
 
 @Json
@@ -114,6 +119,27 @@ public class InstanceLauncher {
     public String lastExportVersion = null;
     public String lastExportAuthor = null;
     public String lastExportSaveTo = null;
+
+    public static int getRequiredMemory(Path root, int defaultMemory) {
+        try {
+            Path memorySettingsJson = root.resolve("config/memorysettings.json");
+            if (Files.exists(memorySettingsJson)) {
+                JsonObject memorySettingsJsonObject = Gsons.DEFAULT
+                        .fromJson(new String(Files.readAllBytes(memorySettingsJson), StandardCharsets.UTF_8),
+                                JsonObject.class);
+                if (memorySettingsJsonObject.has("minimumClient")) {
+                    JsonObject minimumClientObject = memorySettingsJsonObject.getAsJsonObject("minimumClient");
+                    if (minimumClientObject.has("minimumClient")) {
+                        return minimumClientObject.get("minimumClient").getAsInt();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // ignored
+        }
+
+        return defaultMemory;
+    }
 
     public InstanceLauncher() {
         this.numPlays = 0l;

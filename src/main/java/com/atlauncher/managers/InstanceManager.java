@@ -176,6 +176,8 @@ public class InstanceManager {
             }
         });
 
+        // Apply the current config before the Instances tab subscribes to each pack's update provider.
+        PackTransferManager.transferPacks(newInstances);
         unavailable = java.util.Collections.unmodifiableList(failed);
         INSTANCES.onNext(newInstances);
         if (restored > 0 && App.TOASTER != null) {

@@ -302,8 +302,6 @@ public class Launcher {
     public boolean checkForUpdatedFiles() {
         this.launcherFiles = null;
 
-        App.TASKPOOL.execute(this::checkForExternalPackUpdates);
-
         return hasUpdatedFiles();
     }
 
@@ -350,6 +348,8 @@ public class Launcher {
     public void updateData(boolean force) {
         if (checkForUpdatedFiles()) {
             reloadLauncherData();
+        } else {
+            checkForExternalPackUpdates();
         }
 
         MinecraftManager.loadMinecraftVersions(); // Load info about the different Minecraft versions
@@ -369,7 +369,6 @@ public class Launcher {
                 downloadUpdatedFiles(); // Downloads updated files on the server
             }
             checkForLauncherUpdate();
-            checkForExternalPackUpdates();
 
             ConfigManager.loadConfig(); // Load the config
             NewsManager.loadNews(); // Load the news
@@ -377,6 +376,7 @@ public class Launcher {
             reloadPacksBrowserPanel();// Reload packs browser panel
             PackManager.loadUsers(); // Load the Testers and Allowed Players for the packs
             InstanceManager.loadInstances(); // Load the users installed Instances
+            checkForExternalPackUpdates();
             dialog.setVisible(false); // Remove the dialog
             dialog.dispose(); // Dispose the dialog
         });

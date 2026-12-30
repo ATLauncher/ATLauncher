@@ -2207,8 +2207,8 @@ public class Instance extends MinecraftVersion implements ModManagement {
     }
 
     public boolean isModrinthPack() {
-        return launcher.modrinthManifest != null && launcher.modrinthProject != null
-            && launcher.modrinthVersion != null;
+        // Transferred instances have project and version metadata without an imported .mrpack.
+        return launcher.modrinthProject != null && launcher.modrinthVersion != null;
     }
 
     public boolean isTechnicPack() {

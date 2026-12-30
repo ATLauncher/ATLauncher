@@ -8,6 +8,7 @@ This changelog only contains the changes that are unreleased. For changes for in
 ### New Features
 - Cache Forge/NeoForge processing to save on memory and time during an install, up to 58% faster [#623]
 - Create launcher_log.txt to capture STDOUT/ERR messages along with some logging performance tweaks [#1011]
+- Add support for transferring instances from ATLauncher to other platforms
 
 ### Fixes
 - When an instance becomes corrupt, attempt to recover it on launch [#878]

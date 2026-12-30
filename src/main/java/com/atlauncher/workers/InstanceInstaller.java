@@ -150,7 +150,6 @@ import com.atlauncher.utils.Pair;
 import com.atlauncher.utils.TechnicApi;
 import com.atlauncher.utils.Utils;
 import com.atlauncher.utils.walker.CaseFileVisitor;
-import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 
 import okhttp3.CacheControl;
@@ -2474,7 +2473,7 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
             instanceLauncher.isDev = this.version.isDev;
             instanceLauncher.isPlayable = true;
             instanceLauncher.mods = this.modsInstalled;
-            instanceLauncher.requiredMemory = getRequiredMemory(this.packVersion.memory);
+            instanceLauncher.requiredMemory = InstanceLauncher.getRequiredMemory(this.root, this.packVersion.memory);
             instanceLauncher.requiredPermGen = this.packVersion.permGen;
             instanceLauncher.assetsMapToResources = this.assetsMapToResources;
             instanceLauncher.curseForgeProject = this.pack.curseForgeProject;
@@ -2547,27 +2546,6 @@ public class InstanceInstaller extends SwingWorker<Boolean, Void> implements Net
         if (instance.isExternalPack()) {
             App.launcher.checkForExternalPackUpdates();
         }
-    }
-
-    private Integer getRequiredMemory(Integer defaultMemory) {
-        try {
-            Path memorySettingsJson = this.root.resolve("config/memorysettings.json");
-            if (Files.exists(memorySettingsJson)) {
-                JsonObject memorySettingsJsonObject = Gsons.DEFAULT
-                        .fromJson(new String(Files.readAllBytes(memorySettingsJson), StandardCharsets.UTF_8),
-                                JsonObject.class);
-                if (memorySettingsJsonObject.has("minimumClient")) {
-                    JsonObject minimumClientObject = memorySettingsJsonObject.getAsJsonObject("minimumClient");
-                    if (minimumClientObject.has("minimumClient")) {
-                        return minimumClientObject.get("minimumClient").getAsInt();
-                    }
-                }
-            }
-        } catch (Exception e) {
-            // ignored
-        }
-
-        return defaultMemory;
     }
 
     private void initServerSettings() {

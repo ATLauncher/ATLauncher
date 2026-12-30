@@ -44,6 +44,7 @@ public class ProgressDialog<T> extends JDialog implements NetworkProgressable {
     private final JProgressBar progressBar; // The Progress Bar
     private final JProgressBar subProgressBar; // The Progress Bar
     private Thread thread = null; // The Thread were optionally running
+    private boolean cancellable = true;
     private final String closedLogMessage; // The message to log to the console when dialog closed
     private T returnValue = null; // The value returned
     public boolean wasClosed = false; // If the dialog was closed by the user
@@ -87,6 +88,9 @@ public class ProgressDialog<T> extends JDialog implements NetworkProgressable {
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
+                if (!cancellable) {
+                    return;
+                }
                 wasClosed = true;
                 if (closedLogMessage != null) {
                     LogManager.error(closedLogMessage);
@@ -128,6 +132,10 @@ public class ProgressDialog<T> extends JDialog implements NetworkProgressable {
 
     public ProgressDialog(String title, boolean showProgressBar, Window parent) {
         this(title, 0, title, null, showProgressBar, parent);
+    }
+
+    public void setCancellable(boolean cancellable) {
+        this.cancellable = cancellable;
     }
 
     public void addThread(Thread thread) {
