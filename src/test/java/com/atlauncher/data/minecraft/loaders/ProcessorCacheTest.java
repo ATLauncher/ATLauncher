@@ -25,16 +25,23 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ProcessorCacheTest {
-    @TempDir Path dir;
+    private Path dir;
     private static final String TOOL = "net.neoforged.installertools:jarsplitter:2.1.2";
     private static final List<String> SPLIT = Arrays.asList("--input", "{MINECRAFT_JAR}", "--slim",
             "{MC_SLIM}", "--extra", "{MC_EXTRA}", "--srg", "{MERGED_MAPPINGS}");
+
+    @BeforeEach
+    void setUp(@TempDir Path tempDir) throws IOException {
+        // macOS can expose the temp directory through /var, a symlink to /private/var.
+        dir = tempDir.toRealPath();
+    }
 
     private Path file(String name, int value) throws IOException {
         return Files.write(dir.resolve(name), new byte[] { (byte) value, 2 });
