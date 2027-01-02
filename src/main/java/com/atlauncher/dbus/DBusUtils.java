@@ -18,6 +18,8 @@
 package com.atlauncher.dbus;
 
 import java.io.File;
+import java.net.URI;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -93,12 +95,28 @@ public class DBusUtils {
 
             Optional<String[]> selectedFiles = queue.take();
             if (selectedFiles.isPresent()) {
-                return Arrays.stream(selectedFiles.get()).map(File::new).toArray(size -> new File[selectedFiles.get().length]);
+                return Arrays.stream(selectedFiles.get()).map(DBusUtils::uriToFile)
+                        .toArray(size -> new File[selectedFiles.get().length]);
             }
         } catch (Throwable t) {
             LogManager.logStackTrace("Error selecting files using DBus", t);
         }
 
         return new File[0];
+    }
+
+    /// Converts a file URI returned by the desktop portal into a file. Plain paths and other values
+    /// are kept as they are.
+    static File uriToFile(String uri) {
+        try {
+            URI parsed = new URI(uri);
+            if ("file".equalsIgnoreCase(parsed.getScheme())) {
+                return Paths.get(parsed).toFile();
+            }
+        } catch (Exception e) {
+            LogManager.logStackTrace("Failed to convert URI to a file path: " + uri, e);
+        }
+
+        return new File(uri);
     }
 }

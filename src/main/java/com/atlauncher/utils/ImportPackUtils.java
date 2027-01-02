@@ -269,9 +269,10 @@ public class ImportPackUtils {
                 return loadMultiMCFormat(tmpDir);
             }
 
-            if (tmpDir.toFile().list().length == 1
-                    && ArchiveUtils.archiveContainsFile(file.toPath(), tmpDir.toFile().list()[0] + "/mmc-pack.json")) {
-                return loadMultiMCFormat(tmpDir.resolve(tmpDir.toFile().list()[0]));
+            String[] extractedFiles = tmpDir.toFile().list();
+            if (extractedFiles != null && extractedFiles.length == 1
+                    && ArchiveUtils.archiveContainsFile(file.toPath(), extractedFiles[0] + "/mmc-pack.json")) {
+                return loadMultiMCFormat(tmpDir.resolve(extractedFiles[0]));
             }
 
             FileUtils.deleteDirectory(tmpDir);
